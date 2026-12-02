@@ -2,6 +2,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest, Counter
 from pydantic import BaseModel
+import os
 
 app = FastAPI()
 
@@ -24,7 +25,7 @@ def get_pipeline_status():
 
 @app.get("/instance")
 def get_instance_status():
-    return {"instance": "local"}
+    return {"instance": os.getenv('INSTANCE_NAME','local')}
 
 @app.get("/metrics")
 def get_metrics_status():
