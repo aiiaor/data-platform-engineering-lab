@@ -12,7 +12,7 @@ def daily_order_summary():
     @task
     def extract_orders():
         response = requests.get('http://pipeline-api-gitops-dev-pipeline-status-api.gitops-dev.svc.cluster.local:8000/orders')
-        orders = response.json()["orders"]
+        orders = response.json()
         print(f'order = {orders}')
         return orders
         
