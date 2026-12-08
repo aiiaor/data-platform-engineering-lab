@@ -33,3 +33,25 @@ def get_metrics_status():
     content=generate_latest(),
     headers={"Content-Type": CONTENT_TYPE_LATEST},
 )
+
+@app.get("/orders")
+def get_mock_data():
+    return {
+            "orders": [
+                {
+                "order_id": 1,
+                "restaurant": "Restaurant A",
+                "amount": 120
+                },
+                {
+                "order_id": 2,
+                "restaurant": "Restaurant B",
+                "amount": 200
+                },
+                {
+                "order_id": 3,
+                "restaurant": "Restaurant A",
+                "amount": 150
+                }
+            ]
+            }
