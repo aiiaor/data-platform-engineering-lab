@@ -1,0 +1,21 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+
+metadata:
+  name: pipeline-api-ingress
+  namespace: gitops-dev
+
+spec:
+  ingressClassName: traefik
+
+  rules:
+    - host: api.lab.local
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: pipeline-api-gitops-dev-pipeline-status-api
+                port:
+                  number: 8000
