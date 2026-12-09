@@ -29,5 +29,6 @@ def daily_order_summary():
 
     # Connect the tasks here.
     orders = extract_orders()
-    print_summary(orders)
+    summary = calculate_summary(orders)
+    print_summary(summary)
 daily_order_summary()
