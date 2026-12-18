@@ -1,0 +1,23 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+
+metadata:
+  name: airflow-statsd
+  namespace: monitoring
+  labels:
+    release: monitoring
+
+spec:
+  namespaceSelector:
+    matchNames:
+      - airflow-lab
+
+  selector:
+    matchLabels:
+      component: statsd
+      release: airflow
+
+  endpoints:
+    - port: statsd-scrape
+      path: /metrics
+      interval: 30s
