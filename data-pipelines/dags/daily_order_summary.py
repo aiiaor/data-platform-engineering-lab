@@ -39,6 +39,11 @@ def daily_order_summary():
     @task
     def write_popstgres(summary):
         hook = PostgresHook(postgres_conn_id="postgres")
+        result = hook.get_first(
+        "SELECT current_database(), current_user;"
+        )
+
+        print(f"Connected to database: {result}")
         
 
     # Connect the tasks here.
