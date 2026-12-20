@@ -1,4 +1,5 @@
 from airflow.sdk import dag, task
+from airflow.providers.postgres.hooks.postgres import PostgresHook
 import requests
 
 def summarize_orders(orders):
@@ -36,12 +37,13 @@ def daily_order_summary():
         return total_sales_df
 
     @task
-    def print_summary(summary):
-        print(summary)
+    def write_popstgres(summary):
+        hook = PostgresHook(postgres_conn_id="postgres")
+        
 
     # Connect the tasks here.
     orders = extract_orders()
     summary = calculate_summary(orders)
-    print_summary(summary)
+    write_popstgres(summary)
 
 daily_order_summary()
