@@ -65,7 +65,7 @@ def daily_order_summary():
         sql =  """
                             INSERT INTO restaurant_sales_summary
                                 (report_date, restaurant, total_amount)
-                            VALUES $s
+                            VALUES %s
                             ON CONFLICT (report_date, restaurant)
                             DO UPDATE SET
                                 total_amount = EXCLUDED.total_amount,
