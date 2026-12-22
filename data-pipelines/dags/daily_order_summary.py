@@ -2,6 +2,7 @@ from airflow.sdk import dag, task
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 import requests
 import logging
+from datetime import date
 
 logger = logging.getLogger(__name__)
 
@@ -19,8 +20,9 @@ def format_order(total_order_summary):
     for name,total in total_order_summary.items():
         output.append(
             {
-                "restaurant_name": name,
-                "total_sale": total
+                "report_date": date.today(),
+                "restaurant": name,
+                "total_amount": total
             }
         )
     return output
@@ -80,8 +82,7 @@ def daily_order_summary():
     # Connect the tasks here.
     orders = extract_orders()
     summary = calculate_summary(orders)
-    print(summary)
-    #write_postgres(summary)
+    write_postgres(summary)
 
 
 daily_order_summary()
