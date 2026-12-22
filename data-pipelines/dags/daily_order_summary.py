@@ -6,13 +6,24 @@ import logging
 logger = logging.getLogger(__name__)
 
 def summarize_orders(orders):
-    totals = {}
+    total_order_summary = {}
 
     for order in orders:
         restaurant = order["restaurant"]
-        totals[restaurant] = totals.get(restaurant, 0) + order["amount"]
+        total_order_summary[restaurant] = total_order_summary.get(restaurant, 0) + order["amount"]
 
-    return totals
+    return total_order_summary
+
+def format_order(total_order_summary):
+    output = []
+    for record in total_order_summary:
+        output.append(
+            {
+                "restaurant_name": record.key(),
+                "total_sale": record.value()
+            }
+        )
+    return output
 
 @dag(
     dag_id="daily_order_summary",
@@ -36,8 +47,9 @@ def daily_order_summary():
 
     @task
     def calculate_summary(orders):
-        total_sales_df = summarize_orders(orders)
-        return total_sales_df
+        total_sales = summarize_orders(orders)
+        total_sales_formatted = format_order(total_sales)
+        return total_sales_formatted
 
     
     @task
@@ -45,9 +57,18 @@ def daily_order_summary():
         try:
             hook = PostgresHook(postgres_conn_id="postgres")
 
-            result = hook.get_first(
-                "SELECT current_database(), current_user;"
-            )
+            sql =  """
+                                INSERT INTO restaurant_sales_summary
+                                    (report_date, restaurant, total_amount)
+                                VALUES
+                                    (%(report_date)s, %(restaurant)s, %(total_amount)s)
+                                ON CONFLICT (report_date, restaurant)
+                                DO UPDATE SET
+                                    total_amount = EXCLUDED.total_amount,
+                                    updated_at = now();
+                            """
+
+            result = hook.run(sql,parameters=summary)
 
             logger.info("Connected to PostgreSQL: %s", result)
 
@@ -59,6 +80,8 @@ def daily_order_summary():
     # Connect the tasks here.
     orders = extract_orders()
     summary = calculate_summary(orders)
-    write_postgres(summary)
+    print(summary)
+    #write_postgres(summary)
+
 
 daily_order_summary()
