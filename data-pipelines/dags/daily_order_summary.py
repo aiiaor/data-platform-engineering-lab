@@ -1,6 +1,9 @@
 from airflow.sdk import dag, task
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 import requests
+import logging
+
+logger = logging.getLogger(__name__)
 
 def summarize_orders(orders):
     totals = {}
@@ -36,19 +39,26 @@ def daily_order_summary():
         total_sales_df = summarize_orders(orders)
         return total_sales_df
 
+    
     @task
-    def write_popstgres(summary):
-        hook = PostgresHook(postgres_conn_id="postgres")
-        result = hook.get_first(
-        "SELECT current_database(), current_user;"
-        )
+    def write_postgres(summary):
+        try:
+            hook = PostgresHook(postgres_conn_id="postgres")
 
-        print(f"Connected to database: {result}")
+            result = hook.get_first(
+                "SELECT current_database(), current_user;"
+            )
+
+            logger.info("Connected to PostgreSQL: %s", result)
+
+        except Exception:
+            logger.exception("Failed to connect to or query PostgreSQL")
+            raise
         
 
     # Connect the tasks here.
     orders = extract_orders()
     summary = calculate_summary(orders)
-    write_popstgres(summary)
+    write_postgres(summary)
 
 daily_order_summary()
