@@ -16,11 +16,11 @@ def summarize_orders(orders):
 
 def format_order(total_order_summary):
     output = []
-    for record in total_order_summary:
+    for name,total in total_order_summary.items():
         output.append(
             {
-                "restaurant_name": record.key(),
-                "total_sale": record.value()
+                "restaurant_name": name,
+                "total_sale": total
             }
         )
     return output
