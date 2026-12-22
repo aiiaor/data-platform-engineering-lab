@@ -3,6 +3,9 @@ from airflow.providers.postgres.hooks.postgres import PostgresHook
 import requests
 import logging
 from datetime import date
+from psycopg2.extras import execute_values
+from contextlib import closing
+
 
 logger = logging.getLogger(__name__)
 
@@ -19,11 +22,11 @@ def format_order(total_order_summary):
     output = []
     for name,total in total_order_summary.items():
         output.append(
-            {
-                "report_date": date.today(),
-                "restaurant": name,
-                "total_amount": total
-            }
+            (
+                date.today(),
+                name,
+                total
+            )
         )
     return output
 
@@ -56,28 +59,25 @@ def daily_order_summary():
     
     @task
     def write_postgres(summary):
-        try:
-            hook = PostgresHook(postgres_conn_id="postgres")
 
-            sql =  """
-                                INSERT INTO restaurant_sales_summary
-                                    (report_date, restaurant, total_amount)
-                                VALUES
-                                    (%(report_date)s, %(restaurant)s, %(total_amount)s)
-                                ON CONFLICT (report_date, restaurant)
-                                DO UPDATE SET
-                                    total_amount = EXCLUDED.total_amount,
-                                    updated_at = now();
-                            """
+        hook = PostgresHook(postgres_conn_id="postgres")
 
-            result = hook.run(sql,parameters=summary)
+        sql =  """
+                            INSERT INTO restaurant_sales_summary
+                                (report_date, restaurant, total_amount)
+                            VALUES $s
+                            ON CONFLICT (report_date, restaurant)
+                            DO UPDATE SET
+                                total_amount = EXCLUDED.total_amount,
+                                updated_at = now();
+                        """
 
-            logger.info("Connected to PostgreSQL: %s", result)
+        with closing(hook.get_conn()) as conn:
+            with conn:
+                with conn.cursor() as cursor:
+                    execute_values(cursor,sql,summary,page_size=len(summary))
 
-        except Exception:
-            logger.exception("Failed to connect to or query PostgreSQL")
-            raise
-        
+   
 
     # Connect the tasks here.
     orders = extract_orders()
