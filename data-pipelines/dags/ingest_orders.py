@@ -49,15 +49,19 @@ def extract_order_raw():
     
     @task
     def write_postgres(formatted_raw_orders):
-
+        if not formatted_raw_orders:
+            logger.info("No orders to load")
+            return
+        
         hook = PostgresHook(postgres_conn_id="postgres")
 
         sql =  """
                             INSERT INTO raw_orders
                                 (order_id, restaurant, amount)
                             VALUES %s
-                            ON CONFLICT (order_id, restaurant)
+                            ON CONFLICT (order_id)
                             DO UPDATE SET
+                                restaurant = EXCLUDED.restaurant,
                                 amount = EXCLUDED.amount,
                                 loaded_at = now();
                         """
