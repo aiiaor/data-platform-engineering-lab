@@ -16,7 +16,7 @@ def format_order(raw_orders):
         output.append(
             (
                 raw_order['order_id'],
-                raw_order['restaurant_amount'],
+                raw_order['restaurant'],
                 raw_order['amount']
             )
         )
