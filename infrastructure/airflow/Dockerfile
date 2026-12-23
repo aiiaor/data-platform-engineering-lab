@@ -6,5 +6,3 @@ RUN python -m venv /home/airflow/dbt-venv \
         "dbt-core==1.12.8" \
         "dbt-postgres==1.11.0"
 
-# Allow Airflow tasks to run the dbt command.
-ENV PATH="/home/airflow/dbt-venv/bin:${PATH}"

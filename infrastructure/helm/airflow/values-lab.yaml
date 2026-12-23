@@ -10,7 +10,7 @@ dags:
     subPath: data-pipelines/dags
   
 defaultAirflowRepository: airflow-dbt
-defaultAirflowTag: lab1
+defaultAirflowTag: lab2
 
 images:
   airflow:
