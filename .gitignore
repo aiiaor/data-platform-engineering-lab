@@ -21,3 +21,7 @@ __pycache__/
 .DS_Store
 
 /data-pipelines/dbt/logs/
+
+# dbt starter files
+/data-pipelines/dbt/order_analytics/models/example/
+/data-pipelines/dbt/order_analytics/**/.gitkeep
