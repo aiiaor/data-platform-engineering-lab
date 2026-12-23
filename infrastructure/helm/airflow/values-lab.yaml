@@ -8,3 +8,17 @@ dags:
     branch: main
     ref: main
     subPath: data-pipelines/dags
+  
+defaultAirflowRepository: airflow-dbt
+defaultAirflowTag: lab1
+
+images:
+  airflow:
+    pullPolicy: IfNotPresent
+
+env:
+  - name: DBT_POSTGRES_PASSWORD
+    valueFrom:
+      secretKeyRef:
+        name: dbt-postgres-credentials
+        key: password

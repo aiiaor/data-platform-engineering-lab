@@ -1,0 +1,13 @@
+order_analytics:
+  target: kubernetes
+
+  outputs:
+    kubernetes:
+      type: postgres
+      host: postgresql-service.data-platform.svc.cluster.local
+      port: 5432
+      user: platform_lab
+      password: "{{ env_var('DBT_POSTGRES_PASSWORD') }}"
+      dbname: platform_data
+      schema: analytics
+      threads: 1
