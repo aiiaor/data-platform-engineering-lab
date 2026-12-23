@@ -42,7 +42,7 @@ def extract_order_raw():
             raise ValueError(f'Found error {response}')
 
     @task
-    def format_order(raw_orders):
+    def format_orders(raw_orders):
         formatted_raw_orders = format_order(raw_orders)
         return formatted_raw_orders
         
@@ -71,7 +71,7 @@ def extract_order_raw():
 
     # Connect the tasks here.
     raw_orders = extract_orders()
-    formatted_raw_order = format_order(raw_orders)
+    formatted_raw_order = format_orders(raw_orders)
     write_postgres(formatted_raw_order)
 
 
