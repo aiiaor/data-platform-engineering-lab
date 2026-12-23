@@ -10,14 +10,14 @@ from contextlib import closing
 logger = logging.getLogger(__name__)
 
 
-def format_order(total_order_summary):
+def format_order(raw_orders):
     output = []
-    for order_id,restaurant,amount in total_order_summary.items():
+    for raw_order in raw_orders:
         output.append(
             (
-                order_id,
-                restaurant,
-                amount
+                raw_order['order_id'],
+                raw_order['restaurant_amount'],
+                raw_order['amount']
             )
         )
     return output
