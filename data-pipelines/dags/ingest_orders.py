@@ -40,10 +40,15 @@ def extract_order_raw():
             return orders
         else:
             raise ValueError(f'Found error {response}')
+
+    @task
+    def format_order(raw_orders):
+        formatted_raw_orders = format_order(raw_orders)
+        return formatted_raw_orders
         
     
     @task
-    def write_postgres(raw_orders):
+    def write_postgres(formatted_raw_orders):
 
         hook = PostgresHook(postgres_conn_id="postgres")
 
@@ -60,13 +65,14 @@ def extract_order_raw():
         with closing(hook.get_conn()) as conn:
             with conn:
                 with conn.cursor() as cursor:
-                    execute_values(cursor,sql,raw_orders,page_size=len(raw_orders))
+                    execute_values(cursor,sql,formatted_raw_orders,page_size=len(formatted_raw_orders))
 
    
 
     # Connect the tasks here.
     raw_orders = extract_orders()
-    write_postgres(raw_orders)
+    formatted_raw_order = format_order(raw_orders)
+    write_postgres(formatted_raw_order)
 
 
 extract_order_raw()
