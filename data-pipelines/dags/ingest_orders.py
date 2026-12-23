@@ -1,0 +1,72 @@
+from airflow.sdk import dag, task
+from airflow.providers.postgres.hooks.postgres import PostgresHook
+import requests
+import logging
+from datetime import date
+from psycopg2.extras import execute_values
+from contextlib import closing
+
+
+logger = logging.getLogger(__name__)
+
+
+def format_order(total_order_summary):
+    output = []
+    for order_id,restaurant,amount in total_order_summary.items():
+        output.append(
+            (
+                order_id,
+                restaurant,
+                amount
+            )
+        )
+    return output
+
+@dag(
+    dag_id="extract_order_raw",
+    schedule=None,
+    catchup=False,
+)
+
+def extract_order_raw():
+
+    @task
+    def extract_orders():
+        response = requests.get('http://pipeline-api-gitops-dev-pipeline-status-api.gitops-dev.svc.cluster.local:8000/orders')
+
+        if (response.ok):
+            print(f'order = {response.json()['orders']}')
+            orders = response.json()['orders']
+            return orders
+        else:
+            raise ValueError(f'Found error {response}')
+        
+    
+    @task
+    def write_postgres(raw_orders):
+
+        hook = PostgresHook(postgres_conn_id="postgres")
+
+        sql =  """
+                            INSERT INTO raw_orders
+                                (order_id, restaurant, amount)
+                            VALUES %s
+                            ON CONFLICT (order_id, restaurant)
+                            DO UPDATE SET
+                                amount = EXCLUDED.amount,
+                                loaded_at = now();
+                        """
+
+        with closing(hook.get_conn()) as conn:
+            with conn:
+                with conn.cursor() as cursor:
+                    execute_values(cursor,sql,raw_orders,page_size=len(raw_orders))
+
+   
+
+    # Connect the tasks here.
+    raw_orders = extract_orders()
+    write_postgres(raw_orders)
+
+
+extract_order_raw()
