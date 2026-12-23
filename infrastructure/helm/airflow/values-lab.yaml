@@ -16,9 +16,7 @@ images:
   airflow:
     pullPolicy: IfNotPresent
 
-env:
-  - name: DBT_POSTGRES_PASSWORD
-    valueFrom:
-      secretKeyRef:
-        name: dbt-postgres-credentials
-        key: password
+secret:
+  - envName: DBT_POSTGRES_PASSWORD
+    secretName: dbt-postgres-credentials
+    secretKey: password
