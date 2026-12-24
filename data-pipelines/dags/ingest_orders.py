@@ -78,7 +78,7 @@ def extract_order_raw():
             logger.info("No orders received; skipping load and dbt")
             return False
 
-        return False
+        return True
 
     # Connect the tasks here.
     raw_orders = extract_orders()
