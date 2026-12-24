@@ -1,5 +1,6 @@
 from airflow.sdk import dag, task
 from airflow.providers.postgres.hooks.postgres import PostgresHook
+from airflow.providers.standard.operators.trigger_dagrun import TriggerDagRunOperator
 import requests
 import logging
 from datetime import date
@@ -71,12 +72,32 @@ def extract_order_raw():
                 with conn.cursor() as cursor:
                     execute_values(cursor,sql,formatted_raw_orders,page_size=len(formatted_raw_orders))
 
-   
+    @task.short_circuit
+    def has_orders(raw_orders):
+        if not raw_orders:
+            logger.info("No orders received; skipping load and dbt")
+            return False
+
+        return True
 
     # Connect the tasks here.
     raw_orders = extract_orders()
+
+    check_orders = has_orders(raw_orders)
     formatted_raw_order = format_orders(raw_orders)
-    write_postgres(formatted_raw_order)
+    write_data_to_postgres = write_postgres(formatted_raw_order)
+
+    trigger_dbt = TriggerDagRunOperator(
+        task_id="trigger_dbt_summary",
+        trigger_dag_id="daily_order_summary_dbt",
+    )
+
+    # Only format and load if the check succeeds.
+    check_orders >> formatted_raw_order
+
+    # Only trigger dbt after the load succeeds.
+    write_data_to_postgres >> trigger_dbt
+        
 
 
 extract_order_raw()
