@@ -28,28 +28,26 @@ def load_pipeline_config(config_path: Path) -> dict:
     if not isinstance(source, dict):
         raise ValueError("'source' must be a YAML mapping")
 
-    if source.get("type") != "orders_api":
-        raise ValueError("Only source.type: orders_api is supported")
+    if not isinstance(source['type'], dict):
+        raise ValueError("'source.type' must be a YAML mapping")
 
-    if source.get("connection_id") != "orders_api":
-        raise ValueError("Only source.connection_id: orders_api is supported")
+    if not isinstance(source['connection_id'], dict):
+        raise ValueError("'source.connection_id' must be a YAML mapping")
 
-    if source.get("endpoint") != "/orders":
-        raise ValueError("Only source.endpoint: /orders is supported")
 
-    # destination detail
+    # destination
     destination = config.get("destination")
     if not isinstance(destination, dict):
         raise ValueError("'destination' must be a YAML mapping")
 
-    if destination.get("type") != "postgres":
-        raise ValueError("Only destination.type: postgres is supported")
+    if not isinstance(destination['type'], dict):
+            raise ValueError("'destination.type' must be a YAML mapping")
+    
+    if not isinstance(destination['connection_id'], dict):
+        raise ValueError("'destination.connection_id' must be a YAML mapping")
 
-    if destination.get("connection_id") != "postgres":
-        raise ValueError("Only destination.connection_id: postgres is supported")
-
-    if destination.get("table") != "raw_orders":
-        raise ValueError("Only destination.table: raw_orders is supported")
+    if not isinstance(destination['table'], dict):
+            raise ValueError("'destination.table' must be a YAML mapping")
 
     return config
 

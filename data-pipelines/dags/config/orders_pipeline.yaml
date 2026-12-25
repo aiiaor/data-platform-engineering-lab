@@ -3,8 +3,9 @@ pipeline:
   schedule: null
 
 source:
-  type: orders_api
+  type: api
   connection_id: orders_api
+  endpoint: /orders
 
 destination:
   type: postgres
