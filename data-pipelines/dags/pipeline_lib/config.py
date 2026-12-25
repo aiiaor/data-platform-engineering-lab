@@ -28,10 +28,10 @@ def load_pipeline_config(config_path: Path) -> dict:
     if not isinstance(source, dict):
         raise ValueError("'source' must be a YAML mapping")
 
-    if not isinstance(source['type'], dict):
+    if not isinstance(source.get('type'), dict):
         raise ValueError("'source.type' must be a YAML mapping")
 
-    if not isinstance(source['connection_id'], dict):
+    if not isinstance(source.get('connection_id'), dict):
         raise ValueError("'source.connection_id' must be a YAML mapping")
 
 
@@ -40,13 +40,13 @@ def load_pipeline_config(config_path: Path) -> dict:
     if not isinstance(destination, dict):
         raise ValueError("'destination' must be a YAML mapping")
 
-    if not isinstance(destination['type'], dict):
+    if not isinstance(destination.get('type'), dict):
             raise ValueError("'destination.type' must be a YAML mapping")
     
-    if not isinstance(destination['connection_id'], dict):
+    if not isinstance(destination.get('connection_id'), dict):
         raise ValueError("'destination.connection_id' must be a YAML mapping")
 
-    if not isinstance(destination['table'], dict):
+    if not isinstance(destination.get('table'), dict):
             raise ValueError("'destination.table' must be a YAML mapping")
 
     return config
