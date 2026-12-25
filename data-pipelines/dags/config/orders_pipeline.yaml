@@ -1,0 +1,17 @@
+pipeline:
+  name: orders_pipeline
+  schedule: null
+
+source:
+  type: orders_api
+  connection_id: orders_api
+
+destination:
+  type: postgres
+  connection_id: postgres
+  table: raw_orders
+
+transformation:
+  enabled: true
+  type: dbt
+  model: restaurant_totals

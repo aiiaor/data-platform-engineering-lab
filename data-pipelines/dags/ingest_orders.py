@@ -1,11 +1,15 @@
 from airflow.sdk import dag, task
 from airflow.providers.postgres.hooks.postgres import PostgresHook
+from airflow.providers.http.hooks.http import HttpHook
 from airflow.providers.standard.operators.trigger_dagrun import TriggerDagRunOperator
 import requests
 import logging
 from datetime import date
 from psycopg2.extras import execute_values
 from contextlib import closing
+from pathlib import Path
+
+from pipeline_lib.config import load_pipeline_config
 
 
 logger = logging.getLogger(__name__)
@@ -23,24 +27,30 @@ def format_order(raw_orders):
         )
     return output
 
+CONFIG_PATH = Path(__file__).parent / "config" / "orders_pipeline.yaml"
+pipeline_config = load_pipeline_config(CONFIG_PATH)
+
+
 @dag(
-    dag_id="extract_order_raw",
-    schedule=None,
+    dag_id=pipeline_config["pipeline"]["name"],
+    schedule=pipeline_config["pipeline"]["schedule"],
     catchup=False,
 )
-
 def extract_order_raw():
 
     @task
-    def extract_orders():
-        response = requests.get('http://pipeline-api-gitops-dev-pipeline-status-api.gitops-dev.svc.cluster.local:8000/orders')
+    def extract_orders(source_config):
+        hook = HttpHook(
+            method="GET",
+            http_conn_id=source_config["connection_id"],
+        )
 
-        if (response.ok):
-            print(f'order = {response.json()['orders']}')
-            orders = response.json()['orders']
-            return orders
-        else:
-            raise ValueError(f'Found error {response}')
+        response = hook.run(
+            endpoint=source_config["endpoint"],
+            extra_options={"timeout": 10},
+        )
+
+        return response.json()["orders"]
 
     @task
     def format_orders(raw_orders):
@@ -49,12 +59,14 @@ def extract_order_raw():
         
     
     @task
-    def write_postgres(formatted_raw_orders):
+    def write_postgres(formatted_raw_orders, destination_config):
         if not formatted_raw_orders:
             logger.info("No orders to load")
             return
-        
-        hook = PostgresHook(postgres_conn_id="postgres")
+
+        hook = PostgresHook(
+            postgres_conn_id=destination_config["connection_id"]
+        )
 
         sql =  """
                             INSERT INTO raw_orders
@@ -81,11 +93,15 @@ def extract_order_raw():
         return True
 
     # Connect the tasks here.
-    raw_orders = extract_orders()
+    raw_orders = extract_orders(pipeline_config["source"])
 
     check_orders = has_orders(raw_orders)
     formatted_raw_order = format_orders(raw_orders)
-    write_data_to_postgres = write_postgres(formatted_raw_order)
+
+    write_data_to_postgres = write_postgres(
+        formatted_raw_order,
+        pipeline_config["destination"],
+    )
 
     trigger_dbt = TriggerDagRunOperator(
         task_id="trigger_dbt_summary",
