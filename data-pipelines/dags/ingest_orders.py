@@ -103,17 +103,15 @@ def extract_order_raw():
         pipeline_config["destination"],
     )
 
-    trigger_dbt = TriggerDagRunOperator(
-        task_id="trigger_dbt_summary",
-        trigger_dag_id="daily_order_summary_dbt",
-    )
+    if pipeline_config["transformation"]["enabled"]:
+        trigger_dbt = TriggerDagRunOperator(
+            task_id="trigger_dbt_summary",
+            trigger_dag_id="daily_order_summary_dbt",
+        )
 
-    # Only format and load if the check succeeds.
+        write_data_to_postgres >> trigger_dbt
+
     check_orders >> formatted_raw_order
-
-    # Only trigger dbt after the load succeeds.
-    write_data_to_postgres >> trigger_dbt
-        
 
 
 extract_order_raw()

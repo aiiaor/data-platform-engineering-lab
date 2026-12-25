@@ -14,5 +14,4 @@ destination:
 
 transformation:
   enabled: true
-  type: dbt
   model: restaurant_totals

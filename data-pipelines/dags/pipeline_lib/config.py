@@ -55,4 +55,22 @@ def load_pipeline_config(config_path: Path) -> dict:
     if table not in SUPPORTED_DESTINATION_TABLES:
         raise ValueError(f"Unsupported destination.table: {table!r}")
 
+    transformation = config.get("transformation")
+
+    if not isinstance(transformation, dict):
+        raise ValueError("'transformation' must be a YAML mapping")
+
+    if not isinstance(transformation.get("enabled"), bool):
+        raise ValueError("'transformation.enabled' must be true or false")
+
+    if transformation["enabled"]:
+        model = transformation.get("model")
+
+        if not isinstance(model, str) or not re.fullmatch(
+            r"[A-Za-z_][A-Za-z0-9_]*", model
+        ):
+            raise ValueError(
+                "'transformation.model' must be a valid model name "
+                "containing only letters, numbers, and underscores"
+            )
     return config

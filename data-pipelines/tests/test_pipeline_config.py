@@ -10,6 +10,7 @@ def config():
         "pipeline": {"name": "orders_pipeline", "schedule": None},
         "source": {"type": "api", "connection_id": "another_api", "endpoint": "/orders"},
         "destination": {"type": "postgres", "connection_id": "another_db", "table": "raw_orders"},
+        "transformation": {"enabled": True, "model": "restaurant_totals",},
     }
 
 
@@ -29,6 +30,7 @@ def test_accepts_supported_types_and_other_connection_ids(tmp_path, config):
     ("source", "endpoint", "https://example.com/orders"),
     ("destination", "type", "warehouse"),
     ("destination", "table", "another_table"),
+    ("transformation", "enebled", "True"),
 ])
 def test_rejects_unsupported_or_invalid_settings(tmp_path, config, section, key, value):
     config[section][key] = value
