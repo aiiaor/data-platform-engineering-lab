@@ -5,7 +5,6 @@ import yaml
 
 SUPPORTED_SOURCE_TYPES = {"api"}
 SUPPORTED_DESTINATION_TYPES = {"postgres"}
-SUPPORTED_DESTINATION_TABLES = {"raw_orders"}
 
 
 def _non_empty_string(section: dict, key: str, section_name: str) -> str:
@@ -44,6 +43,12 @@ def load_pipeline_config(config_path: Path) -> dict:
     if not endpoint.startswith("/") or endpoint.startswith("//"):
         raise ValueError("'source.endpoint' must be a relative path starting with /")
 
+    records_path = source.get("records_path")
+    if not isinstance(records_path, list) or len(records_path) > 1:
+        raise ValueError("'source.records_path' must be a list containing at most one key")
+    if records_path and (not isinstance(records_path[0], str) or not records_path[0].strip()):
+        raise ValueError("'source.records_path' must contain a non-empty string")
+
     destination = config.get("destination")
     if not isinstance(destination, dict):
         raise ValueError("'destination' must be a YAML mapping")
@@ -52,13 +57,56 @@ def load_pipeline_config(config_path: Path) -> dict:
         raise ValueError(f"Unsupported destination.type: {destination_type!r}")
     _non_empty_string(destination, "connection_id", "destination")
     table = _non_empty_string(destination, "table", "destination")
-    if table not in SUPPORTED_DESTINATION_TABLES:
-        raise ValueError(f"Unsupported destination.table: {table!r}")
+    if not re.fullmatch(r"[a-z_][a-z0-9_]*", table):
+        raise ValueError("'destination.table' must be a lowercase SQL identifier")
+
+    columns = destination.get("columns")
+    if not isinstance(columns, list) or not columns:
+        raise ValueError("'destination.columns' must be a non-empty list")
+    column_names = []
+    for column in columns:
+        if not isinstance(column, dict):
+            raise ValueError("Each destination column must be a mapping")
+        unknown = set(column) - {"name", "source_field"}
+        if unknown:
+            raise ValueError(f"Unknown column fields: {sorted(unknown)}")
+        name = _non_empty_string(column, "name", "column")
+        if not re.fullmatch(r"[a-z_][a-z0-9_]*", name):
+            raise ValueError("Destination column names must be lowercase SQL identifiers")
+        if name in column_names:
+            raise ValueError(f"Duplicate destination column: {name!r}")
+        column_names.append(name)
+        _non_empty_string(column, "source_field", "column")
+
+    write_mode = destination.get("write_mode")
+    if write_mode not in ("append", "upsert"):
+        raise ValueError("'destination.write_mode' must be append or upsert")
+    if write_mode == "upsert":
+        unique_key = destination.get("unique_key")
+        if (not isinstance(unique_key, list) or not unique_key
+                or not all(isinstance(key, str) and key in column_names for key in unique_key)
+                or len(set(unique_key)) != len(unique_key)):
+            raise ValueError("'destination.unique_key' must list unique mapped destination columns")
+    elif "unique_key" in destination:
+        raise ValueError("'destination.unique_key' is only used for upsert")
+    updated_at = destination.get("updated_at_column")
+    if updated_at is not None and (
+        write_mode != "upsert" or not isinstance(updated_at, str)
+        or not re.fullmatch(r"[a-z_][a-z0-9_]*", updated_at)
+        or updated_at in column_names
+    ):
+        raise ValueError("'destination.updated_at_column' must be an unmapped SQL identifier for upsert")
+    if "conflict_keys" in destination:
+        raise ValueError("Use 'destination.unique_key' instead of 'conflict_keys'")
 
     transformation = config.get("transformation")
 
     if not isinstance(transformation, dict):
         raise ValueError("'transformation' must be a YAML mapping")
+
+    unknown = set(transformation) - {"enabled", "model"}
+    if unknown:
+        raise ValueError(f"Unknown transformation fields: {sorted(unknown)}")
 
     if not isinstance(transformation.get("enabled"), bool):
         raise ValueError("'transformation.enabled' must be true or false")

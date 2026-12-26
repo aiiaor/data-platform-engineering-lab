@@ -1,19 +1,27 @@
-from dags.ingest_orders import format_order
+import pytest
+
+from pipeline_lib.destinations.postgres import format_records
 
 
-def test_format_order_preserves_each_order():
-    orders = [
-        {"order_id": 1, "restaurant": "Restaurant A", "amount": 120},
-        {"order_id": 2, "restaurant": "Restaurant B", "amount": 200},
-        {"order_id": 3, "restaurant": "Restaurant A", "amount": 150},
-    ]
-
-    assert format_order(orders) == [
-        (1, "Restaurant A", 120),
-        (2, "Restaurant B", 200),
-        (3, "Restaurant A", 150),
-    ]
+CONFIG = {"columns": [
+    {"name": "customer_id", "source_field": "id"},
+    {"name": "customer_name", "source_field": "name"},
+    {"name": "amount", "source_field": "amount"},
+]}
 
 
-def test_format_order_handles_empty_orders():
-    assert format_order([]) == []
+def test_maps_values_without_rounding():
+    assert format_records([{"name": "A", "id": 5, "amount": 12.345}], CONFIG) == [(5, "A", 12.345)]
+
+
+def test_preserves_null_values():
+    assert format_records([{"name": None, "id": 5, "amount": None}], CONFIG) == [(5, None, None)]
+
+
+def test_rejects_missing_field():
+    with pytest.raises(ValueError, match="missing source field"):
+        format_records([{"id": 5}], CONFIG)
+
+
+def test_accepts_empty_list():
+    assert format_records([], CONFIG) == []

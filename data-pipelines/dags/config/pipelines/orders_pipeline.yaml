@@ -1,0 +1,29 @@
+pipeline:
+  name: orders_pipeline
+  schedule: null
+
+source:
+  type: api
+  connection_id: orders_api
+  endpoint: /orders
+  records_path:
+    - orders
+
+destination:
+  type: postgres
+  connection_id: postgres
+  table: raw_orders
+  write_mode: upsert
+  unique_key: [order_id]
+  columns:
+    - name: order_id
+      source_field: order_id
+    - name: restaurant
+      source_field: restaurant
+    - name: amount
+      source_field: amount
+  updated_at_column: loaded_at
+
+transformation:
+  enabled: true
+  model: restaurant_totals
