@@ -1,8 +1,11 @@
-name: API CI
+name: Project CI
 
 on:
   push:
   pull_request:
+
+permissions:
+  contents: read
 
 jobs:
   unit-test:
@@ -25,9 +28,27 @@ jobs:
       - name: Run tests
         run: uv run --locked python -m pytest -v
   
+  test-pipelines:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: data-pipelines
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Run pipeline tests
+        run: uv run --locked python -m pytest -v
+
   build-and-push-image:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: unit-test
+    needs: [unit-test, test-pipelines]
     runs-on: ubuntu-latest
     permissions:
       contents: read
