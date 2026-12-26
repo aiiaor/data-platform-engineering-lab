@@ -1,6 +1,6 @@
 import pytest
 
-from pipeline_lib.destinations.postgres import format_records
+from pipeline_lib.destinations.postgres import format_records, write_postgres
 
 
 CONFIG = {"columns": [
@@ -25,3 +25,29 @@ def test_rejects_missing_field():
 
 def test_accepts_empty_list():
     assert format_records([], CONFIG) == []
+
+
+UPSERT_CONFIG = {
+    "columns": [{"name": "id", "source_field": "id"}, {"name": "value", "source_field": "value"}],
+    "write_mode": "upsert",
+    "unique_key": ["id"],
+}
+
+
+def test_upsert_rejects_duplicate_keys_before_database_access():
+    with pytest.raises(ValueError, match="Duplicate unique key.*positions 0 and 101"):
+        write_postgres([(1, "first")] + [(i, "value") for i in range(2, 102)] + [(1, "last")], UPSERT_CONFIG)
+
+
+def test_upsert_rejects_non_scalar_unique_keys():
+    with pytest.raises(ValueError, match="must be scalar"):
+        write_postgres([([1], "value")], UPSERT_CONFIG)
+
+
+def test_upsert_checks_all_columns_of_composite_key():
+    from pipeline_lib.destinations.postgres import _reject_duplicate_unique_keys
+
+    config = {**UPSERT_CONFIG, "unique_key": ["id", "value"]}
+    _reject_duplicate_unique_keys([(1, "A"), (1, "B")], config)
+    with pytest.raises(ValueError, match="Duplicate unique key"):
+        _reject_duplicate_unique_keys([(1, "A"), (1, "A")], config)

@@ -22,10 +22,29 @@ def format_records(records, destination_config):
     return rows
 
 
+def _reject_duplicate_unique_keys(rows, destination_config):
+    columns = [column["name"] for column in destination_config["columns"]]
+    indices = [columns.index(key) for key in destination_config["unique_key"]]
+    seen = {}
+    for index, row in enumerate(rows):
+        key = tuple(row[position] for position in indices)
+        try:
+            if key in seen:
+                raise ValueError(
+                    f"Duplicate unique key in input records at positions {seen[key]} and {index}"
+                )
+            seen[key] = index
+        except TypeError as exc:
+            raise ValueError(f"Unique key values in record {index} must be scalar") from exc
+
+
 def write_postgres(rows, destination_config):
     if not rows:
         logger.info("No records to load")
         return
+
+    if destination_config["write_mode"] == "upsert":
+        _reject_duplicate_unique_keys(rows, destination_config)
 
     from airflow.providers.postgres.hooks.postgres import PostgresHook
     from psycopg2 import sql
