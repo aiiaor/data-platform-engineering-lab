@@ -23,5 +23,5 @@ destination:
     source_field: amount
   updated_at_column: loaded_at
 transformation:
-  enabled: false
+  enabled: true
   model: restaurant_totals
