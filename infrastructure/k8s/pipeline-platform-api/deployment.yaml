@@ -33,7 +33,7 @@ spec:
         - name: pipeline-platform-api
 
           # Docker image to run.
-          image: pipeline-platform-api:lab4
+          image: pipeline-platform-api:lab5
 
           # When to download the image.
           imagePullPolicy: IfNotPresent
