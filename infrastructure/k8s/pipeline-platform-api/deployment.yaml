@@ -33,10 +33,15 @@ spec:
         - name: pipeline-platform-api
 
           # Docker image to run.
-          image: pipeline-platform-api:lab1
+          image: pipeline-platform-api:lab2
 
           # When to download the image.
           imagePullPolicy: IfNotPresent
+
+          # dbt ls reads the profile but does not connect to PostgreSQL.
+          env:
+            - name: DBT_POSTGRES_PASSWORD
+              value: "listing-only"
 
           # Port the application listens on inside the container.
           ports:

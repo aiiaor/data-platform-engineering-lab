@@ -6,6 +6,7 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
 from pipeline_lib.config import validate_pipeline_config
+from pipeline_platform_api.dbt import DbtListingError, list_dbt_models
 from pipeline_platform_api.github import GitHubClient, GitHubConfigurationError, GitHubError, PipelineConflict
 
 app = FastAPI(title="Pipeline Platform API", version="0.1.0")
@@ -19,6 +20,14 @@ class PreviewResponse(BaseModel):
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.get("/api/v1/dbt/models")
+def get_dbt_models() -> dict[str, list[str]]:
+    try:
+        return {"models": list_dbt_models()}
+    except DbtListingError as exc:
+        raise HTTPException(status_code=503, detail="Unable to load dbt models") from exc
 
 
 @app.post("/api/v1/pipelines/preview", response_model=PreviewResponse)
