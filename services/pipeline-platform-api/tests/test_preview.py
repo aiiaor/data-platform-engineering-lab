@@ -19,7 +19,7 @@ def definition():
             "type": "postgres", "connection_id": "postgres", "table": "raw_orders", "write_mode": "upsert",
             "unique_key": ["order_id"], "columns": [{"name": "order_id", "source_field": "order_id"}],
         },
-        "transformation": {"enabled": True, "model": "restaurant_totals"},
+        "transformation": {"enabled": True, "dag_id": "daily_order_summary_dbt"},
     }
 
 

@@ -121,19 +121,15 @@ def validate_pipeline_config(config: object) -> dict:
     if not isinstance(transformation, dict):
         raise ValueError("'transformation' must be a YAML mapping")
 
-    _reject_unknown(transformation, {"enabled", "model"}, "transformation")
+    _reject_unknown(transformation, {"enabled", "dag_id"}, "transformation")
 
     if not isinstance(transformation.get("enabled"), bool):
         raise ValueError("'transformation.enabled' must be true or false")
 
     if transformation["enabled"]:
-        model = transformation.get("model")
-
-        if not isinstance(model, str) or not re.fullmatch(
-            r"[A-Za-z_][A-Za-z0-9_]*", model
-        ):
-            raise ValueError(
-                "'transformation.model' must be a valid model name "
-                "containing only letters, numbers, and underscores"
-            )
+        dag_id = transformation.get("dag_id")
+        if not isinstance(dag_id, str) or len(dag_id) > 250 or not re.fullmatch(r"[A-Za-z0-9_.-]+", dag_id):
+            raise ValueError("'transformation.dag_id' must be a valid Airflow DAG ID")
+        if dag_id == pipeline["name"]:
+            raise ValueError("'transformation.dag_id' cannot be the pipeline's own DAG ID")
     return config

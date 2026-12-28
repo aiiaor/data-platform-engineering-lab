@@ -29,11 +29,10 @@ def create_pipeline(config):
         loaded_records = load_records(formatted_records, config["destination"])
         check_records >> formatted_records
         if config["transformation"]["enabled"]:
-            trigger_dbt = TriggerDagRunOperator(
-                task_id="trigger_dbt",
-                trigger_dag_id="daily_order_summary_dbt",
-                conf={"model": config["transformation"]["model"]},
+            trigger_transformation = TriggerDagRunOperator(
+                task_id="trigger_transformation",
+                trigger_dag_id=config["transformation"]["dag_id"],
             )
-            loaded_records >> trigger_dbt
+            loaded_records >> trigger_transformation
 
     return pipeline()

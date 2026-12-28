@@ -46,7 +46,13 @@ Set `GITHUB_REPOSITORY` to `owner/repository`, `GITHUB_BASE_BRANCH` to the branc
 
 Send the same pipeline JSON used for preview to `POST /api/v1/pipelines`. The API creates a branch and opens a pull request. A successful response contains the pipeline ID, `awaiting_review` status, and pull request URL. Repeating an identical submission while its PR is open returns the existing PR. A different submission with the same ID or an ID already present on the base branch returns HTTP 409.
 
-Before opening a PR, submission checks that the source ID is an Airflow HTTP connection and the destination ID is an Airflow PostgreSQL connection. When transformation is enabled, it also verifies that the selected model is in the API's current dbt project copy. Missing IDs or models return 422; an unavailable catalog returns 503. The preview endpoint checks configuration syntax only. The PR must be reviewed and merged before git-sync can deliver it to Airflow.
+Before opening a PR, submission checks that the source ID is an Airflow HTTP connection and the destination ID is an Airflow PostgreSQL connection. When transformation is enabled, it also verifies that the selected DAG is in Airflow's transformation catalog. Missing IDs return 422; an unavailable catalog returns 503. The preview endpoint checks configuration syntax only. The PR must be reviewed and merged before git-sync can deliver it to Airflow.
+
+## Select a transformation DAG
+
+`GET /api/v1/transformations` lists active Airflow DAGs tagged `transformation`. The Airflow API account needs permission to read DAGs. Tag each eligible transformation DAG with `tags=["transformation"]` and allow Airflow to parse it before selecting it. The API does not change the DAG's paused state or guarantee execution.
+
+For an enabled transformation, set `transformation: {enabled: true, dag_id: daily_order_summary_dbt}`. The ingestion DAG triggers that DAG after loading data, without passing a dbt model. Each transformation DAG controls its own work. Existing pipeline YAML using `transformation.model` must be migrated to `transformation.dag_id` with the same deployment of the factory and validator.
 
 ## List Airflow connections
 

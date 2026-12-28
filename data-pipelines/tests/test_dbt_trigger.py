@@ -8,15 +8,15 @@ from pipeline_lib.factory import create_pipeline
 from pipeline_lib.transformations.dbt import run_dbt_model
 
 
-def test_factory_passes_selected_model_to_separate_dag():
+def test_factory_triggers_selected_separate_dag():
     config_path = Path(__file__).parents[1] / "dags/config/pipelines/orders_pipeline.yaml"
     config = load_pipeline_config(config_path)
-    config["transformation"]["model"] = "daily_sales"
+    config["transformation"]["dag_id"] = "another_transformation"
     dag = create_pipeline(config)
-    trigger = dag.task_dict["trigger_dbt"]
-    assert trigger.trigger_dag_id == "daily_order_summary_dbt"
-    assert trigger.conf == {"model": "daily_sales"}
-    assert "trigger_dbt" in dag.task_dict["load_records"].downstream_task_ids
+    trigger = dag.task_dict["trigger_transformation"]
+    assert trigger.trigger_dag_id == "another_transformation"
+    assert not trigger.conf
+    assert "trigger_transformation" in dag.task_dict["load_records"].downstream_task_ids
 
 
 def test_invalid_model_rejected_before_execution():

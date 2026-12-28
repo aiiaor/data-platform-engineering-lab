@@ -10,7 +10,7 @@ def config():
         "pipeline": {"name": "orders_pipeline", "schedule": None},
         "source": {"type": "api", "connection_id": "another_api", "endpoint": "/orders", "records_path": ["orders"]},
         "destination": {"type": "postgres", "connection_id": "another_db", "table": "raw_orders", "write_mode": "upsert", "columns": [{"name": "order_id", "source_field": "id"}, {"name": "amount", "source_field": "amount"}], "unique_key": ["order_id"]},
-        "transformation": {"enabled": True, "model": "restaurant_totals",},
+        "transformation": {"enabled": True, "dag_id": "daily_order_summary_dbt",},
     }
 
 
@@ -22,6 +22,19 @@ def write_config(tmp_path, config):
 
 def test_accepts_supported_types_and_other_connection_ids(tmp_path, config):
     assert load_pipeline_config(write_config(tmp_path, config)) == config
+
+
+@pytest.mark.parametrize("dag_id", ["", "bad dag", "a" * 251, None, "orders_pipeline"])
+def test_rejects_invalid_or_self_triggering_dag(tmp_path, config, dag_id):
+    config["transformation"]["dag_id"] = dag_id
+    with pytest.raises(ValueError, match="transformation.dag_id"):
+        load_pipeline_config(write_config(tmp_path, config))
+
+
+def test_rejects_legacy_model_configuration(tmp_path, config):
+    config["transformation"] = {"enabled": True, "model": "restaurant_totals"}
+    with pytest.raises(ValueError, match="unsupported fields"):
+        load_pipeline_config(write_config(tmp_path, config))
 
 
 @pytest.mark.parametrize("section,key,value", [

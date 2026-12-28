@@ -7,6 +7,7 @@ from pipeline_lib.transformations.dbt import run_dbt_model
     dag_id="daily_order_summary_dbt",
     schedule=None,
     catchup=False,
+    tags=["transformation"],
 )
 def daily_order_summary():
     @task(task_id="run_dbt_model")

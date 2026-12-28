@@ -6,7 +6,7 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
 from pipeline_lib.config import validate_pipeline_config
-from pipeline_platform_api.airflow import AirflowCatalogError, list_connections
+from pipeline_platform_api.airflow import AirflowCatalogError, list_connections, list_transformation_dags
 from pipeline_platform_api.dbt import DbtListingError, list_dbt_models
 from pipeline_platform_api.github import GitHubClient, GitHubConfigurationError, GitHubError, PipelineConflict
 
@@ -47,6 +47,14 @@ def get_destinations() -> dict[str, list[dict[str, str]]]:
         raise HTTPException(status_code=503, detail="Unable to load Airflow connections") from exc
 
 
+@app.get("/api/v1/transformations")
+def get_transformations() -> dict[str, list[dict[str, str]]]:
+    try:
+        return {"transformations": list_transformation_dags()}
+    except AirflowCatalogError as exc:
+        raise HTTPException(status_code=503, detail="Unable to load transformation DAGs") from exc
+
+
 @app.post("/api/v1/pipelines/preview", response_model=PreviewResponse)
 def preview_pipeline(config: dict[str, Any]) -> PreviewResponse:
     try:
@@ -84,11 +92,11 @@ def create_pipeline(config: dict[str, Any]) -> dict[str, Any]:
         )
     transformation = config["transformation"]
     if transformation["enabled"]:
-        model = transformation["model"]
-        if model not in get_dbt_models()["models"]:
+        dag_id = transformation["dag_id"]
+        if dag_id not in {item["dag_id"] for item in get_transformations()["transformations"]}:
             raise HTTPException(
                 status_code=422,
-                detail=[{"field": "transformation.model", "message": f"dbt model '{model}' was not found"}],
+                detail=[{"field": "transformation.dag_id", "message": f"Transformation DAG '{dag_id}' was not found"}],
             )
     try:
         return GitHubClient().submit(config["pipeline"]["name"], preview.yaml)

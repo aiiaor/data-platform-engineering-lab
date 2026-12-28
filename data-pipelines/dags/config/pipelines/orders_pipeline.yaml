@@ -26,4 +26,4 @@ destination:
 
 transformation:
   enabled: true
-  model: restaurant_totals
+  dag_id: daily_order_summary_dbt

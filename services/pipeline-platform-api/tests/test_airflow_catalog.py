@@ -83,3 +83,36 @@ def test_incomplete_catalog_is_an_error(monkeypatch, airflow_environment):
         return {"total_entries": 1, "connections": []}
     monkeypatch.setattr(airflow, "_request_json", fake_request)
     assert TestClient(app).get("/api/v1/sources").status_code == 503
+
+
+def test_transformations_only_include_tagged_dags_from_all_pages(monkeypatch, airflow_environment):
+    def fake_request(request):
+        if request.full_url.endswith("/auth/token"):
+            return {"access_token": "token"}
+        assert request.get_header("Authorization") == "Bearer token"
+        if "offset=0" in request.full_url:
+            return {"total_entries": 3, "dags": [
+                {"dag_id": "ingest_orders", "tags": []},
+                {"dag_id": "daily_order_summary_dbt", "tags": [{"name": "transformation"}]},
+            ]}
+        assert "offset=2" in request.full_url
+        return {"total_entries": 3, "dags": [
+            {"dag_id": "another_transform", "tags": [{"name": "transformation"}]},
+        ]}
+    monkeypatch.setattr(airflow, "_request_json", fake_request)
+    response = TestClient(app).get("/api/v1/transformations")
+    assert response.status_code == 200
+    assert response.json() == {"transformations": [
+        {"dag_id": "another_transform"}, {"dag_id": "daily_order_summary_dbt"},
+    ]}
+
+
+def test_transformation_dag_catalog_error_is_unavailable(monkeypatch, airflow_environment):
+    def fake_request(request):
+        if request.full_url.endswith("/auth/token"):
+            return {"access_token": "token"}
+        return {"total_entries": 1, "dags": []}
+    monkeypatch.setattr(airflow, "_request_json", fake_request)
+    response = TestClient(app).get("/api/v1/transformations")
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Unable to load transformation DAGs"}

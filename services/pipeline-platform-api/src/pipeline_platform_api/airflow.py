@@ -22,7 +22,7 @@ def _request_json(request: Request) -> dict:
     return result
 
 
-def list_connections(connection_type: str) -> list[dict[str, str]]:
+def _authenticate() -> tuple[str, str]:
     url = os.getenv("AIRFLOW_API_URL", "").rstrip("/")
     username = os.getenv("AIRFLOW_API_USERNAME", "")
     password = os.getenv("AIRFLOW_API_PASSWORD", "")
@@ -38,6 +38,11 @@ def list_connections(connection_type: str) -> list[dict[str, str]]:
     token = _request_json(auth_request).get("access_token")
     if not isinstance(token, str) or not token:
         raise AirflowCatalogError("Invalid authentication response from Airflow")
+    return url, token
+
+
+def list_connections(connection_type: str) -> list[dict[str, str]]:
+    url, token = _authenticate()
 
     offset = 0
     results = []
@@ -64,3 +69,32 @@ def list_connections(connection_type: str) -> list[dict[str, str]]:
             raise AirflowCatalogError("Incomplete connection response from Airflow")
 
     return sorted(results, key=lambda item: item["connection_id"])
+
+
+def list_transformation_dags() -> list[dict[str, str]]:
+    """Return active DAGs explicitly tagged for use as transformations."""
+    url, token = _authenticate()
+    offset = 0
+    results = []
+    while True:
+        query = urlencode({"limit": 100, "offset": offset})
+        request = Request(
+            f"{url}/api/v2/dags?{query}",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        page = _request_json(request)
+        dags = page.get("dags")
+        total = page.get("total_entries")
+        if not isinstance(dags, list) or type(total) is not int or total < 0:
+            raise AirflowCatalogError("Invalid DAG response from Airflow")
+        for dag in dags:
+            if not isinstance(dag, dict) or not isinstance(dag.get("dag_id"), str) or not isinstance(dag.get("tags"), list):
+                raise AirflowCatalogError("Invalid DAG response from Airflow")
+            if any(isinstance(tag, dict) and tag.get("name") == "transformation" for tag in dag["tags"]):
+                results.append({"dag_id": dag["dag_id"]})
+        offset += len(dags)
+        if offset >= total:
+            break
+        if not dags:
+            raise AirflowCatalogError("Incomplete DAG response from Airflow")
+    return sorted(results, key=lambda item: item["dag_id"])
