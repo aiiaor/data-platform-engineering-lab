@@ -1,0 +1,249 @@
+import React, { useEffect, useState } from 'react'
+import { api } from './api'
+import { Icon } from './icons'
+import { buildPipelinePayload, initialForm } from './pipelineForm'
+import { ConfirmDialog, ControlProvider, useControls } from './controls'
+
+const NAV = [
+  { hash: '#overview', icon: 'grid', label: 'Overview' },
+  { hash: '#pipelines', icon: 'flow', label: 'Pipelines' },
+  { hash: '#resources', icon: 'layers', label: 'Connections & Models' },
+]
+
+function useRemote(path) {
+  const [state, setState] = useState({ loading: true, data: null, error: '' })
+  const [attempt, setAttempt] = useState(0)
+  useEffect(() => {
+    const controller = new AbortController()
+    setState({ loading: true, data: null, error: '' })
+    api(path, { signal: controller.signal })
+      .then(data => setState({ loading: false, data, error: '' }))
+      .catch(error => { if (!controller.signal.aborted) setState({ loading: false, data: null, error: error.message }) })
+    return () => controller.abort()
+  }, [path, attempt])
+  return { ...state, retry: () => setAttempt(n => n + 1) }
+}
+
+function ButtonLink({ href, icon, children, className = 'button primary' }) {
+  return <a className={className} href={href}>{icon && <Icon name={icon} size={17}/>}<span>{children}</span></a>
+}
+
+function Notice({ children, tone = 'info' }) {
+  return <div className={`notice ${tone}`} role={tone === 'error' ? 'alert' : undefined}><Icon name="alert" size={18}/><span>{children}</span></div>
+}
+
+function FetchState({ state, children, empty, emptyMessage = 'Nothing to show yet.' }) {
+  if (state.loading) return <div className="empty-state"><span className="spinner"/> Loading…</div>
+  if (state.error) return <div className="load-error" role="alert"><div><strong>Unable to load</strong><p>{state.error}</p></div><button className="button secondary small" onClick={state.retry}><Icon name="refresh" size={15}/> Retry</button></div>
+  if (empty) return <div className="empty-state">{emptyMessage}</div>
+  return children
+}
+
+function Shell({ route, children }) {
+  const controls = useControls()
+  const active = route.startsWith('#pipeline/') || route === '#create' ? '#pipelines' : route
+  return <div className="shell">
+    <aside className="sidebar">
+      <a href="#overview" className="brand"><span className="brand-mark"><Icon name="flow" size={21}/></span><span>flowwork<span className="brand-dot">.</span></span></a>
+      <div className="workspace-label">WORKSPACE</div>
+      <nav aria-label="Main navigation">{NAV.map(item => <a key={item.hash} href={item.hash} className={`nav-link ${active === item.hash ? 'active' : ''}`} aria-current={active === item.hash ? 'page' : undefined}><Icon name={item.icon}/><span>{item.label}</span></a>)}</nav>
+      <div className="sidebar-footer"><span className="environment-dot"/><div><strong>Data platform</strong><small>Workspace</small></div></div><button className="control-access" onClick={controls.token ? controls.lock : controls.unlock}>{controls.token ? 'Lock controls' : 'Unlock controls'}</button>
+    </aside>
+    <main className="main">{children}</main>
+  </div>
+}
+
+function PageHeader({ eyebrow, title, description, action }) {
+  return <header className="page-header"><div><div className="eyebrow">{eyebrow}</div><h1>{title}</h1><p>{description}</p></div>{action}</header>
+}
+
+function Metric({ icon, label, value, note, tone }) {
+  return <div className="metric"><div className={`metric-icon ${tone || ''}`}><Icon name={icon} size={23}/></div><div><div className="metric-label">{label}</div><div className="metric-value">{value}</div><div className="metric-note">{note}</div></div></div>
+}
+
+function formatDate(value) {
+  if (!value) return '—'
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? '—' : new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(date)
+}
+
+function RunStatus({ state }) {
+  if (!state) return <span className="muted-dash">—</span>
+  const safe = ['success', 'failed', 'running', 'queued'].includes(state) ? state : 'other'
+  return <span className={`status-pill ${safe}`}>{state.charAt(0).toUpperCase() + state.slice(1)}</span>
+}
+
+function PipelineRow({ item }) {
+  const name = item.pipeline.name
+  const activity = useRemote(`/pipelines/${encodeURIComponent(name)}/activity`)
+  const controls = useControls()
+  const [confirm, setConfirm] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const run = activity.data?.runs?.[0]
+  const execute = async () => {
+    setBusy(true); setError('')
+    try {
+      const base = `/pipelines/${encodeURIComponent(name)}`
+      await api(confirm === 'run' ? `${base}/runs` : `${base}/pause`, { method: confirm === 'run' ? 'POST' : 'PATCH', headers: { Authorization: `Bearer ${controls.token}` }, ...(confirm !== 'run' ? { body: JSON.stringify({ is_paused: !activity.data.is_paused }) } : {}) })
+      setConfirm(null); activity.retry()
+    } catch (err) { setError(err.message); setConfirm(null) }
+    finally { setBusy(false) }
+  }
+  const isPaused = activity.data?.is_paused
+  return <tr><td><a className="pipeline-link" href={`#pipeline/${encodeURIComponent(name)}`}><span className="table-icon"><Icon name="flow" size={17}/></span><span><strong>{name}</strong><small>Manual schedule</small></span></a></td><td><span className="cell-main">{item.source.connection_id}</span><small>{item.destination.connection_id} · {item.destination.table}</small></td><td>{activity.loading ? 'Loading…' : activity.error ? 'Unavailable' : formatDate(run?.start_date)}</td><td>{activity.loading ? '—' : activity.error ? 'Unavailable' : <RunStatus state={run?.state}/>}</td><td>{activity.loading ? '—' : activity.error ? 'Unavailable' : <span className={`status-pill ${isPaused ? 'paused' : 'active'}`}>{isPaused ? 'Paused' : 'Active'}</span>}</td><td className="align-right"><div className="row-actions">{controls.token ? <><button className="button secondary small" disabled={!activity.data || busy || isPaused} onClick={() => setConfirm('run')} aria-label={`Run ${name}`}>Run</button><button className="button secondary small" disabled={!activity.data || busy} onClick={() => setConfirm('pause')} aria-label={`${isPaused ? 'Resume' : 'Pause'} ${name}`}>{isPaused ? 'Resume' : 'Pause'}</button></> : <button className="button secondary small" onClick={controls.unlock}>Unlock</button>}<a className="icon-link" href={`#pipeline/${encodeURIComponent(name)}`} aria-label={`View ${name}`}><Icon name="arrow" size={17}/></a></div>{error && <small className="action-error" role="alert">{error}</small>}{confirm && <ConfirmDialog title={confirm === 'run' ? `Run ${name}?` : `${isPaused ? 'Resume' : 'Pause'} ${name}?`} message={confirm === 'run' ? 'This starts a new manual execution and may write data to the destination.' : isPaused ? 'Airflow can schedule this pipeline again.' : 'This pauses scheduling. Existing runs are not stopped.'} confirmLabel={confirm === 'run' ? 'Run pipeline' : isPaused ? 'Resume pipeline' : 'Pause pipeline'} busy={busy} onClose={() => setConfirm(null)} onConfirm={execute}/>}</td></tr>
+}
+
+function PipelineTable({ state, showSearch = true }) {
+  const [query, setQuery] = useState('')
+  const all = state.data?.pipelines || []
+  const filtered = all.filter(item => item.pipeline.name.toLowerCase().includes(query.toLowerCase()))
+  return <section className="panel table-panel"><div className="section-heading"><div><span className="section-kicker">YOUR WORKSPACE</span><h2>All pipelines <span className="heading-count">{state.data ? all.length : '—'}</span></h2><p>Browse the pipelines defined in your workspace.</p></div>{showSearch && <label className="search"><Icon name="search" size={18}/><span className="sr-only">Search pipelines</span><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search pipelines"/></label>}</div>
+    <FetchState state={state} empty={!all.length} emptyMessage="No pipeline definitions found. Create a pipeline to get started.">
+      {filtered.length ? <div className="table-scroll"><table><thead><tr><th>PIPELINE</th><th>CONNECTIONS</th><th>LAST RUN</th><th>RUN STATUS</th><th>PIPELINE STATUS</th><th><span className="sr-only">Details</span></th></tr></thead><tbody>{filtered.map(item => <PipelineRow key={item.pipeline.name} item={item}/>)}</tbody></table></div> : <div className="empty-state">No pipelines match “{query}”.</div>}
+    </FetchState>
+    <div className="panel-foot"><Icon name="clock" size={15}/> Pipeline status controls scheduling; run status describes the latest execution.</div>
+  </section>
+}
+
+function Overview({ pipelines, sources, destinations }) {
+  return <><PageHeader eyebrow="YOUR WORKSPACE" title="Good to see you." description="Your data platform, all in one place." action={<ButtonLink href="#create" icon="plus">Create pipeline</ButtonLink>}/>
+    <div className="metrics"><Metric icon="flow" label="Pipelines" value={pipelines.loading ? '…' : pipelines.error ? '—' : pipelines.data?.pipelines.length ?? '—'} note="Pipeline definitions"/><Metric icon="cloud" label="Sources" value={sources.loading ? '…' : sources.error ? '—' : sources.data?.sources.length ?? '—'} note="Available connections" tone="blue"/><Metric icon="database" label="Destinations" value={destinations.loading ? '…' : destinations.error ? '—' : destinations.data?.destinations.length ?? '—'} note="Available connections" tone="purple"/></div>
+    {(sources.error || destinations.error) && <Notice tone="error">Some connection counts are unavailable. Visit Connections &amp; Models to retry.</Notice>}
+    <PipelineTable state={pipelines}/>
+    <div className="bottom-note"><span className="tiny-accent"/> BUILT FOR THE WAY YOUR DATA MOVES <span>·</span> Your workspace at a glance.</div>
+  </>
+}
+
+function Pipelines({ pipelines }) {
+  return <><PageHeader eyebrow="YOUR WORKSPACE" title="Pipelines" description="Explore the pipelines in your workspace." action={<ButtonLink href="#create" icon="plus">Create pipeline</ButtonLink>}/><PipelineTable state={pipelines}/></>
+}
+
+function Detail({ pipelines, name }) {
+  const pipeline = pipelines.data?.pipelines.find(item => item.pipeline.name === name)
+  const activity = useRemote(`/pipelines/${encodeURIComponent(name)}/activity`)
+  const controls = useControls()
+  const [confirm, setConfirm] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [feedback, setFeedback] = useState(null)
+  const isPaused = activity.data?.is_paused
+  const execute = async () => {
+    setBusy(true); setFeedback(null)
+    const base = `/pipelines/${encodeURIComponent(name)}`
+    const options = { headers: { Authorization: `Bearer ${controls.token}` } }
+    let path
+    if (confirm.kind === 'run') { path = `${base}/runs`; options.method = 'POST' }
+    if (confirm.kind === 'pause') { path = `${base}/pause`; options.method = 'PATCH'; options.body = JSON.stringify({ is_paused: !isPaused }) }
+    if (confirm.kind === 'stop') { path = `${base}/runs/${encodeURIComponent(confirm.runId)}/stop`; options.method = 'POST' }
+    if (confirm.kind === 'delete') { path = `${base}/deletion-requests`; options.method = 'POST' }
+    try {
+      const result = await api(path, options)
+      const message = confirm.kind === 'run' ? 'Manual run requested.' : confirm.kind === 'pause' ? `Pipeline ${result.is_paused ? 'paused' : 'resumed'}.` : confirm.kind === 'stop' ? 'Stop requested. Airflow may take time to stop active tasks.' : 'Deletion is awaiting pull request review.'
+      setFeedback({ type: 'success', message, url: result.pull_request_url })
+      setConfirm(null); activity.retry()
+    } catch (err) { setFeedback({ type: 'error', message: err.message }); setConfirm(null) }
+    finally { setBusy(false) }
+  }
+  const safeUrl = (() => { try { const url = new URL(feedback?.url); return url.protocol === 'https:' && url.hostname === 'github.com' ? url.href : null } catch { return null } })()
+  const dialogs = {
+    run: { title: `Run ${name}?`, message: 'This starts a manual execution and may write data to the destination.', confirmLabel: 'Run pipeline' },
+    pause: { title: `${isPaused ? 'Resume' : 'Pause'} ${name}?`, message: isPaused ? 'Airflow can schedule this pipeline again.' : 'This pauses scheduling. Existing runs are not stopped.', confirmLabel: isPaused ? 'Resume pipeline' : 'Pause pipeline' },
+    stop: { title: 'Stop this run?', message: 'Airflow will mark the run failed and attempt to stop active tasks. A run may finish before this request is processed. External jobs or a separately triggered DAG may continue; completed writes are not rolled back.', confirmLabel: 'Request stop', danger: true },
+    delete: { title: `Request deletion of ${name}?`, message: 'This opens a pull request to remove the YAML. The pipeline remains until the PR is reviewed, merged, and synced. It does not stop runs or delete data.', confirmLabel: 'Create deletion PR', danger: true },
+  }
+  return <><a className="back-link" href="#pipelines"><Icon name="back" size={17}/> All pipelines</a><PageHeader eyebrow="PIPELINE DETAILS" title={name} description="Pipeline configuration and run history." action={<div className="header-actions">{controls.token ? <><button className="button secondary" disabled={!activity.data || busy} onClick={() => setConfirm({ kind: 'pause' })}>{isPaused ? 'Resume' : 'Pause'}</button><button className="button primary" disabled={!activity.data || isPaused || busy} onClick={() => setConfirm({ kind: 'run' })}>Run now</button><button className="button danger-outline" disabled={busy} onClick={() => setConfirm({ kind: 'delete' })}>Delete</button></> : <button className="button secondary" onClick={controls.unlock}>Unlock controls</button>}</div>}/>
+    <FetchState state={pipelines} empty={!pipeline} emptyMessage="This pipeline is not in the current catalog.">
+      {pipeline && <>{feedback && <Notice tone={feedback.type}>{feedback.message} {safeUrl && <a href={safeUrl} target="_blank" rel="noreferrer">View pull request ↗</a>}</Notice>}<div className="detail-grid"><DetailCard icon="cloud" label="SOURCE" value={pipeline.source.connection_id} sub={pipeline.source.endpoint}/><DetailCard icon="database" label="DESTINATION" value={pipeline.destination.connection_id} sub={pipeline.destination.table}/><DetailCard icon="layers" label="TRANSFORMATION DAG" value={pipeline.transformation.enabled ? pipeline.transformation.dag_id : 'Not enabled'} sub={pipeline.transformation.enabled ? 'After data is loaded' : 'Ingestion only'}/><DetailCard icon="clock" label="SCHEDULE" value="Manual" sub="Run on demand"/></div>
+      <section className="panel history"><div className="section-heading"><div><span className="section-kicker">ACTIVITY</span><h2>Run history</h2><p>Up to 20 recent executions of this pipeline.</p></div>{activity.data && <span className={`status-pill ${isPaused ? 'paused' : 'active'}`}>{isPaused ? 'Paused' : 'Active'}</span>}</div><FetchState state={activity} empty={!activity.data?.runs?.length} emptyMessage="No runs found for this pipeline."><div className="table-scroll"><table><thead><tr><th>RUN</th><th>TRIGGER</th><th>STARTED</th><th>FINISHED</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>{(activity.data?.runs || []).map(run => <tr key={run.dag_run_id}><td className="run-id">{run.dag_run_id}</td><td>{run.run_type || '—'}</td><td>{formatDate(run.start_date)}</td><td>{formatDate(run.end_date)}</td><td><RunStatus state={run.state}/></td><td>{['running', 'queued'].includes(run.state) ? (controls.token ? <button className="button secondary small" disabled={busy} onClick={() => setConfirm({ kind: 'stop', runId: run.dag_run_id })}>Stop run</button> : <button className="button secondary small" onClick={controls.unlock}>Unlock</button>) : '—'}</td></tr>)}</tbody></table></div></FetchState></section>
+      <Notice>Pausing does not stop active runs. Deletion is reviewed through Git and does not delete data.</Notice>{confirm && <ConfirmDialog {...dialogs[confirm.kind]} busy={busy} onClose={() => setConfirm(null)} onConfirm={execute}/>}</>}
+    </FetchState></>
+}
+
+function DetailCard({ icon, label, value, sub }) {
+  return <div className="detail-card"><span className="detail-icon"><Icon name={icon} size={20}/></span><span><small>{label}</small><strong>{value}</strong><em>{sub}</em></span></div>
+}
+
+function ResourceSection({ title, description, state, items, render, icon, emptyMessage }) {
+  return <section className="panel resource-panel"><div className="resource-header"><div className="resource-icon"><Icon name={icon} size={20}/></div><div><h2>{title}</h2><p>{description}</p></div><span className="resource-count">{state.loading ? '…' : state.error ? '—' : items.length}</span></div><FetchState state={state} empty={!items.length} emptyMessage={emptyMessage}>{items.map(render)}</FetchState></section>
+}
+
+function Resources({ sources, destinations, transformations, models }) {
+  const [search, setSearch] = useState('')
+  const includes = text => text.toLowerCase().includes(search.toLowerCase())
+  const connections = [...(sources.data?.sources || []).map(x => ({ ...x, role: 'Source' })), ...(destinations.data?.destinations || []).map(x => ({ ...x, role: 'Destination' }))]
+  const connectionState = { loading: sources.loading || destinations.loading, error: sources.error || destinations.error, retry: () => { sources.retry(); destinations.retry() } }
+  const matchedConnections = connections.filter(x => includes(x.connection_id) || includes(x.role) || includes(x.type))
+  const dags = (transformations.data?.transformations || []).filter(x => includes(x.dag_id))
+  const modelNames = (models.data?.models || []).filter(includes)
+  return <><PageHeader eyebrow="YOUR WORKSPACE" title="Connections & models" description="The building blocks available for your pipelines."/><label className="search resource-search"><Icon name="search" size={18}/><span className="sr-only">Search resources</span><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search connections, DAGs, or models"/></label>
+    <div className="resource-stack"><ResourceSection title="Connections" description="Choose a source and destination when creating a pipeline." icon="database" state={connectionState} items={matchedConnections} emptyMessage={search ? 'No connections match your search.' : 'No connections available.'} render={(item) => <div className="resource-row" key={`${item.role}-${item.connection_id}`}><span className="row-name">{item.connection_id}</span><span className={`tag ${item.role === 'Source' ? 'teal' : 'blue'}`}>{item.role}</span><span className="row-type">{item.type === 'api' ? 'HTTP API' : 'PostgreSQL'}</span></div>}/>
+    <div className="resource-columns"><ResourceSection title="Transformation DAGs" description="Select a DAG to trigger after loading data." icon="flow" state={transformations} items={dags} emptyMessage={search ? 'No DAGs match your search.' : 'No transformation DAGs are available.'} render={(item) => <div className="resource-row simple" key={item.dag_id}><span className="row-name">{item.dag_id}</span><span className="tag teal">Airflow DAG</span></div>}/><ResourceSection title="dbt models" description="Models may be used by transformation DAGs." icon="layers" state={models} items={modelNames} emptyMessage={search ? 'No models match your search.' : 'No dbt models are available.'} render={(item) => <div className="resource-row simple" key={item}><span className="row-name">{item}</span><span className="tag purple">dbt model</span></div>}/></div></div>
+    <p className="resource-caption"><Icon name="alert" size={15}/> Connection details and credentials are managed in Airflow.</p></>
+}
+
+function Field({ label, hint, required, children }) {
+  return <label className="field"><span>{label}{required && <span className="required"> *</span>}</span>{children}{hint && <small>{hint}</small>}</label>
+}
+
+function FormSection({ number, title, description, children }) {
+  return <section className="panel form-section"><div className="form-heading"><span className="step-number">{number}</span><div><h2>{title}</h2><p>{description}</p></div></div><div className="form-body">{children}</div></section>
+}
+
+function CreatePipeline({ sources, destinations, transformations }) {
+  const [form, setForm] = useState(initialForm)
+  const [preview, setPreview] = useState(null)
+  const [feedback, setFeedback] = useState(null)
+  const [busy, setBusy] = useState('')
+  const update = values => { setForm(old => ({ ...old, ...values })); setPreview(null); setFeedback(null) }
+  const fieldChange = (index, key, value) => { const columns = form.columns.map((column, i) => i === index ? { ...column, [key]: value } : column); const oldName = form.columns[index].destination; const uniqueKeys = key === 'destination' ? form.uniqueKeys.filter(item => item !== oldName) : form.uniqueKeys; update({ columns, uniqueKeys }) }
+  const previewForm = async event => {
+    event.preventDefault()
+    if (form.writeMode === 'upsert' && !form.uniqueKeys.length) { setFeedback({ type: 'error', message: 'Select at least one unique key for upsert.' }); return }
+    setBusy('preview'); setFeedback(null); setPreview(null)
+    try { const result = await api('/pipelines/preview', { method: 'POST', body: JSON.stringify(buildPipelinePayload(form)) }); setPreview(result.yaml) }
+    catch (error) { setFeedback({ type: 'error', message: error.message }) }
+    finally { setBusy('') }
+  }
+  const submit = async () => {
+    setBusy('submit'); setFeedback(null)
+    try { const result = await api('/pipelines', { method: 'POST', body: JSON.stringify(buildPipelinePayload(form)) }); setFeedback({ type: 'success', message: 'Your pipeline is awaiting review.', url: result.pull_request_url }); }
+    catch (error) { setFeedback({ type: 'error', message: error.message }) }
+    finally { setBusy('') }
+  }
+  const safeUrl = (() => { try { const url = new URL(feedback?.url); return url.protocol === 'https:' && url.hostname === 'github.com' ? url.href : null } catch { return null } })()
+  return <><a className="back-link" href="#pipelines"><Icon name="back" size={17}/> All pipelines</a><PageHeader eyebrow="NEW PIPELINE" title="Create pipeline" description="Move data from a source to a destination."/>
+    <div className="create-layout"><form className="create-form" onSubmit={previewForm}>
+      <FormSection number="01" title="Pipeline details" description="Give your pipeline a clear, recognizable name."><div className="form-grid two"><Field label="Pipeline name" hint="Letters, numbers, underscores, or hyphens." required><input required pattern="[A-Za-z0-9_-]+" maxLength="250" placeholder="e.g. orders_pipeline" value={form.name} onChange={e => update({ name: e.target.value })}/></Field><Field label="Schedule" hint="Manual is currently available."><select value="manual" disabled><option value="manual">Manual</option></select></Field></div></FormSection>
+      <FormSection number="02" title="Source" description="Choose where your data comes from."><div className="form-grid two"><Field label="Connection" required><select required value={form.source} onChange={e => update({ source: e.target.value })}><option value="">{sources.loading ? 'Loading sources…' : 'Select a source'}</option>{(sources.data?.sources || []).map(x => <option key={x.connection_id} value={x.connection_id}>{x.connection_id}</option>)}</select></Field><Field label="API endpoint" hint="Relative path beginning with /." required><input required pattern="/(?!/).*" placeholder="/orders" value={form.endpoint} onChange={e => update({ endpoint: e.target.value })}/></Field></div><div className="form-grid two"><Field label="Records field" hint="Optional top-level JSON key, for example orders."><input placeholder="Leave empty for a root array" value={form.recordsField} onChange={e => update({ recordsField: e.target.value })}/></Field></div>{sources.error && <Notice tone="error">Couldn’t load source connections. <button type="button" className="inline-button" onClick={sources.retry}>Retry</button></Notice>}</FormSection>
+      <FormSection number="03" title="Destination" description="Choose where the data should land."><div className="form-grid three"><Field label="Connection" required><select required value={form.destination} onChange={e => update({ destination: e.target.value })}><option value="">{destinations.loading ? 'Loading destinations…' : 'Select a destination'}</option>{(destinations.data?.destinations || []).map(x => <option key={x.connection_id} value={x.connection_id}>{x.connection_id}</option>)}</select></Field><Field label="Table" required><input required pattern="[a-z_][a-z0-9_]*" placeholder="raw_orders" value={form.table} onChange={e => update({ table: e.target.value })}/></Field><Field label="Write mode" required><select value={form.writeMode} onChange={e => update({ writeMode: e.target.value, uniqueKeys: [] })}><option value="append">Append</option><option value="upsert">Upsert</option></select></Field></div>{destinations.error && <Notice tone="error">Couldn’t load destinations. <button type="button" className="inline-button" onClick={destinations.retry}>Retry</button></Notice>}
+        <div className="mapping-heading"><div><strong>Column mapping</strong><p>Map each source field to a destination column.</p></div></div><div className="mapping-labels"><span>Source field</span><span>Destination column</span><span/></div>{form.columns.map((column, index) => <div className="mapping-row" key={index}><input aria-label={`Source field ${index + 1}`} required placeholder="e.g. order_id" value={column.source} onChange={e => fieldChange(index, 'source', e.target.value)}/><input aria-label={`Destination column ${index + 1}`} required pattern="[a-z_][a-z0-9_]*" placeholder="e.g. order_id" value={column.destination} onChange={e => fieldChange(index, 'destination', e.target.value)}/><button type="button" className="remove-button" disabled={form.columns.length === 1} aria-label={`Remove mapping ${index + 1}`} onClick={() => update({ columns: form.columns.filter((_, i) => i !== index), uniqueKeys: form.uniqueKeys.filter(key => key !== column.destination) })}><Icon name="trash" size={17}/></button></div>)}<button type="button" className="text-button" onClick={() => update({ columns: [...form.columns, { source: '', destination: '' }] })}><Icon name="plus" size={17}/> Add mapping</button>
+        {form.writeMode === 'upsert' && <><fieldset className="key-field"><legend>Unique key <span className="required">*</span></legend><p>Select the mapped destination columns that uniquely identify a record.</p><div className="check-list">{form.columns.filter(c => c.destination.trim()).map((column, index) => <label key={`${column.destination}-${index}`}><input type="checkbox" checked={form.uniqueKeys.includes(column.destination)} onChange={e => update({ uniqueKeys: e.target.checked ? [...form.uniqueKeys, column.destination] : form.uniqueKeys.filter(x => x !== column.destination) })}/> {column.destination}</label>)}{!form.columns.some(c => c.destination.trim()) && <small>Add a destination column first.</small>}</div></fieldset><div className="form-grid two optional-field"><Field label="Updated-at column" hint="Optional unmapped column to update when a record changes."><input pattern="[a-z_][a-z0-9_]*" placeholder="e.g. loaded_at" value={form.updatedAtColumn} onChange={e => update({ updatedAtColumn: e.target.value })}/></Field></div></>}
+      </FormSection>
+      <FormSection number="04" title="Transformation" description="Optionally trigger an Airflow DAG after loading."><label className="toggle-label"><input type="checkbox" checked={form.transformation} onChange={e => update({ transformation: e.target.checked, dagId: '' })}/><span>Trigger a transformation DAG</span></label>{form.transformation && <div className="form-grid two"><Field label="DAG to trigger" required><select required value={form.dagId} onChange={e => update({ dagId: e.target.value })}><option value="">{transformations.loading ? 'Loading DAGs…' : 'Select a transformation DAG'}</option>{(transformations.data?.transformations || []).map(x => <option key={x.dag_id} value={x.dag_id}>{x.dag_id}</option>)}</select></Field></div>}{form.transformation && transformations.error && <Notice tone="error">Couldn’t load transformation DAGs. <button type="button" className="inline-button" onClick={transformations.retry}>Retry</button></Notice>}</FormSection>
+      {feedback && <Notice tone={feedback.type === 'error' ? 'error' : 'success'}>{feedback.message} {safeUrl && <a href={safeUrl} target="_blank" rel="noreferrer">View pull request ↗</a>}</Notice>}
+      {preview && <section className="panel preview-panel"><div className="preview-heading"><div><span className="section-kicker">READY TO REVIEW</span><h2>Configuration preview</h2></div><span className="tag teal"><Icon name="check" size={14}/> Valid format</span></div><p>Review the generated configuration before submitting.</p><pre><code>{preview}</code></pre><small>Connection and DAG availability are checked on submission.</small></section>}
+      <div className="form-actions"><a href="#pipelines" className="button secondary">Cancel</a><button className="button secondary" type="submit" disabled={!!busy}>{busy === 'preview' ? 'Preparing…' : 'Preview configuration'}</button><button className="button primary" type="button" onClick={submit} disabled={!preview || !!busy || feedback?.type === 'success'}>{busy === 'submit' ? 'Submitting…' : 'Create pull request'} <Icon name="arrow" size={16}/></button></div>
+    </form><aside className="summary panel"><span className="section-kicker">PIPELINE OVERVIEW</span><h2>Your data flow</h2><p>A quick look at the path your data will take.</p><div className="flow-summary"><SummaryStep icon="cloud" label="SOURCE" value={form.source || 'Choose a source'} detail={form.endpoint || 'API endpoint'}/><div className="flow-line"/><SummaryStep icon="database" label="DESTINATION" value={form.destination || 'Choose a destination'} detail={form.table || 'Target table'}/>{form.transformation && <><div className="flow-line"/><SummaryStep icon="layers" label="TRANSFORMATION DAG" value={form.dagId || 'Choose a DAG'} detail="Runs after loading"/></>}</div><div className="summary-note"><Icon name="file" size={18}/><span>A pull request will be created for review.</span></div></aside></div>
+  </>
+}
+
+function SummaryStep({ icon, label, value, detail }) {
+  return <div className="summary-step"><span className="summary-icon"><Icon name={icon} size={20}/></span><span><small>{label}</small><strong>{value}</strong><em>{detail}</em></span></div>
+}
+
+export default function App() {
+  const [route, setRoute] = useState(window.location.hash || '#overview')
+  useEffect(() => { const update = () => setRoute(window.location.hash || '#overview'); window.addEventListener('hashchange', update); return () => window.removeEventListener('hashchange', update) }, [])
+  const pipelines = useRemote('/pipelines')
+  const sources = useRemote('/sources')
+  const destinations = useRemote('/destinations')
+  const transformations = useRemote('/transformations')
+  const models = useRemote('/dbt/models')
+  let content
+  if (route === '#create') content = <CreatePipeline sources={sources} destinations={destinations} transformations={transformations}/>
+  else if (route.startsWith('#pipeline/')) { let name; try { name = decodeURIComponent(route.slice('#pipeline/'.length)) } catch { name = '' }; content = <Detail pipelines={pipelines} name={name}/> }
+  else if (route === '#pipelines') content = <Pipelines pipelines={pipelines}/>
+  else if (route === '#resources') content = <Resources sources={sources} destinations={destinations} transformations={transformations} models={models}/>
+  else content = <Overview pipelines={pipelines} sources={sources} destinations={destinations}/>
+  return <ControlProvider><Shell route={route}>{content}</Shell></ControlProvider>
+}

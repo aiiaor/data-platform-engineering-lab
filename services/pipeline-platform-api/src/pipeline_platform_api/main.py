@@ -2,13 +2,15 @@ import re
 from typing import Any
 
 import yaml
-from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
+from fastapi import Depends, FastAPI, HTTPException
+from pydantic import BaseModel, StrictBool
 
 from pipeline_lib.config import validate_pipeline_config
-from pipeline_platform_api.airflow import AirflowCatalogError, list_connections, list_transformation_dags
+from pipeline_platform_api.airflow import AirflowCatalogError, AirflowControlConflict, get_pipeline_activity, list_connections, list_transformation_dags, set_pipeline_paused, stop_pipeline_run, trigger_pipeline
+from pipeline_platform_api.control_auth import require_control_token
 from pipeline_platform_api.dbt import DbtListingError, list_dbt_models
 from pipeline_platform_api.github import GitHubClient, GitHubConfigurationError, GitHubError, PipelineConflict
+from pipeline_platform_api.pipelines import PipelineCatalogError, list_pipelines, pipeline_source
 
 app = FastAPI(title="Pipeline Platform API", version="0.1.0")
 
@@ -16,6 +18,10 @@ app = FastAPI(title="Pipeline Platform API", version="0.1.0")
 class PreviewResponse(BaseModel):
     valid: bool
     yaml: str
+
+
+class PauseRequest(BaseModel):
+    is_paused: StrictBool
 
 
 @app.get("/health")
@@ -53,6 +59,87 @@ def get_transformations() -> dict[str, list[dict[str, str]]]:
         return {"transformations": list_transformation_dags()}
     except AirflowCatalogError as exc:
         raise HTTPException(status_code=503, detail="Unable to load transformation DAGs") from exc
+
+
+@app.get("/api/v1/pipelines")
+def get_pipelines() -> dict[str, list[dict]]:
+    try:
+        return {"pipelines": list_pipelines()}
+    except PipelineCatalogError as exc:
+        raise HTTPException(status_code=503, detail="Unable to load pipeline definitions") from exc
+
+
+@app.get("/api/v1/pipelines/{pipeline_id}/activity")
+def pipeline_activity(pipeline_id: str) -> dict:
+    if pipeline_id not in {config["pipeline"]["name"] for config in get_pipelines()["pipelines"]}:
+        raise HTTPException(status_code=404, detail="Pipeline not found")
+    try:
+        return get_pipeline_activity(pipeline_id)
+    except AirflowCatalogError as exc:
+        raise HTTPException(status_code=503, detail="Unable to load pipeline activity") from exc
+
+
+def _pipeline_source_or_404(pipeline_id: str) -> tuple[str, str]:
+    try:
+        source = pipeline_source(pipeline_id)
+    except PipelineCatalogError as exc:
+        raise HTTPException(status_code=503, detail="Unable to load pipeline definitions") from exc
+    if source is None:
+        raise HTTPException(status_code=404, detail="Pipeline not found")
+    return source
+
+
+@app.get("/api/v1/control/access", dependencies=[Depends(require_control_token)])
+def control_access() -> dict[str, bool]:
+    return {"authorized": True}
+
+
+@app.post("/api/v1/pipelines/{pipeline_id}/runs", status_code=202, dependencies=[Depends(require_control_token)])
+def run_pipeline(pipeline_id: str) -> dict:
+    _pipeline_source_or_404(pipeline_id)
+    try:
+        return trigger_pipeline(pipeline_id)
+    except AirflowControlConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except AirflowCatalogError as exc:
+        raise HTTPException(status_code=503, detail="Could not confirm whether the run started. Check run history before trying again.") from exc
+
+
+@app.patch("/api/v1/pipelines/{pipeline_id}/pause", dependencies=[Depends(require_control_token)])
+def pause_pipeline(pipeline_id: str, request: PauseRequest) -> dict:
+    _pipeline_source_or_404(pipeline_id)
+    try:
+        return set_pipeline_paused(pipeline_id, request.is_paused)
+    except AirflowControlConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except AirflowCatalogError as exc:
+        raise HTTPException(status_code=503, detail="Could not confirm the pipeline status. Refresh before trying again.") from exc
+
+
+@app.post("/api/v1/pipelines/{pipeline_id}/runs/{run_id}/stop", status_code=202, dependencies=[Depends(require_control_token)])
+def stop_run(pipeline_id: str, run_id: str) -> dict:
+    _pipeline_source_or_404(pipeline_id)
+    if not run_id or len(run_id) > 250:
+        raise HTTPException(status_code=422, detail="Invalid run ID")
+    try:
+        return stop_pipeline_run(pipeline_id, run_id)
+    except AirflowControlConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except AirflowCatalogError as exc:
+        raise HTTPException(status_code=503, detail="Could not confirm whether the stop was applied. Refresh run history before trying again.") from exc
+
+
+@app.post("/api/v1/pipelines/{pipeline_id}/deletion-requests", status_code=202, dependencies=[Depends(require_control_token)])
+def request_pipeline_deletion(pipeline_id: str) -> dict:
+    filename, content = _pipeline_source_or_404(pipeline_id)
+    try:
+        return GitHubClient().submit_deletion(pipeline_id, filename, content)
+    except GitHubConfigurationError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except PipelineConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except GitHubError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @app.post("/api/v1/pipelines/preview", response_model=PreviewResponse)

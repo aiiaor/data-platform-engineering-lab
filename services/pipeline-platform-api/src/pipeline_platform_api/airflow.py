@@ -3,12 +3,16 @@
 import json
 import os
 from urllib.error import URLError
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
 
 class AirflowCatalogError(Exception):
     """Airflow's connection catalog is unavailable or not configured."""
+
+
+class AirflowControlConflict(Exception):
+    """The requested action is not valid for the current Airflow state."""
 
 
 def _request_json(request: Request) -> dict:
@@ -98,3 +102,71 @@ def list_transformation_dags() -> list[dict[str, str]]:
         if not dags:
             raise AirflowCatalogError("Incomplete DAG response from Airflow")
     return sorted(results, key=lambda item: item["dag_id"])
+
+
+def get_pipeline_activity(dag_id: str) -> dict:
+    """Return the DAG's paused state and a limited, sanitized run history."""
+    url, token = _authenticate()
+    dag_path = f"{url}/api/v2/dags/{quote(dag_id, safe='')}"
+    headers = {"Authorization": f"Bearer {token}"}
+    dag = _request_json(Request(dag_path, headers=headers))
+    query = urlencode({"limit": 20, "order_by": "-start_date"})
+    page = _request_json(Request(f"{dag_path}/dagRuns?{query}", headers=headers))
+    if not isinstance(dag.get("is_paused"), bool) or not isinstance(page.get("dag_runs"), list):
+        raise AirflowCatalogError("Invalid pipeline activity response from Airflow")
+    runs = []
+    for run in page["dag_runs"]:
+        if not isinstance(run, dict) or not isinstance(run.get("dag_run_id"), str):
+            raise AirflowCatalogError("Invalid pipeline activity response from Airflow")
+        runs.append({key: run.get(key) for key in ("dag_run_id", "run_type", "start_date", "end_date", "state")})
+    return {"is_paused": dag["is_paused"], "runs": runs}
+
+
+def _control_request(url: str, token: str, method: str, path: str, payload: dict | None = None) -> dict:
+    request = Request(
+        url + path,
+        data=json.dumps(payload).encode() if payload is not None else None,
+        method=method,
+        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+    )
+    try:
+        return _request_json(request)
+    except AirflowCatalogError as exc:
+        if getattr(exc.__cause__, "code", None) == 409:
+            raise AirflowControlConflict("The Airflow state changed; refresh and try again") from exc
+        raise
+
+
+def trigger_pipeline(dag_id: str) -> dict:
+    url, token = _authenticate()
+    path = f"/api/v2/dags/{quote(dag_id, safe='')}"
+    dag = _control_request(url, token, "GET", path)
+    if dag.get("is_paused") is True:
+        raise AirflowControlConflict("Resume the pipeline before starting a run")
+    if dag.get("is_paused") is not False:
+        raise AirflowCatalogError("Invalid DAG response from Airflow")
+    run = _control_request(url, token, "POST", f"{path}/dagRuns", {"logical_date": None, "conf": {}})
+    if not isinstance(run.get("dag_run_id"), str):
+        raise AirflowCatalogError("Invalid DAG run response from Airflow")
+    return {"dag_run_id": run["dag_run_id"], "state": run.get("state")}
+
+
+def set_pipeline_paused(dag_id: str, is_paused: bool) -> dict:
+    url, token = _authenticate()
+    path = f"/api/v2/dags/{quote(dag_id, safe='')}"
+    dag = _control_request(url, token, "PATCH", path, {"is_paused": is_paused})
+    if dag.get("is_paused") is not is_paused:
+        raise AirflowCatalogError("Invalid DAG response from Airflow")
+    return {"is_paused": dag["is_paused"]}
+
+
+def stop_pipeline_run(dag_id: str, run_id: str) -> dict:
+    url, token = _authenticate()
+    path = f"/api/v2/dags/{quote(dag_id, safe='')}/dagRuns/{quote(run_id, safe='')}"
+    run = _control_request(url, token, "GET", path)
+    if run.get("state") not in {"queued", "running"}:
+        raise AirflowControlConflict("Only queued or running executions can be stopped")
+    result = _control_request(url, token, "PATCH", path, {"state": "failed"})
+    if not isinstance(result.get("dag_run_id"), str):
+        raise AirflowCatalogError("Invalid DAG run response from Airflow")
+    return {"dag_run_id": result["dag_run_id"], "state": result.get("state")}

@@ -33,7 +33,7 @@ spec:
         - name: pipeline-platform-api
 
           # Docker image to run.
-          image: pipeline-platform-api:lab5
+          image: pipeline-platform-api:lab8
 
           # When to download the image.
           imagePullPolicy: IfNotPresent
@@ -55,6 +55,22 @@ spec:
                 secretKeyRef:
                   name: airflow-platform-api-credentials
                   key: password
+                  optional: true
+            - name: PLATFORM_CONTROL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: platform-control-credentials
+                  key: token
+                  optional: true
+            - name: GITHUB_REPOSITORY
+              value: "aiiaor/data-platform-engineering-lab"
+            - name: GITHUB_BASE_BRANCH
+              value: "main"
+            - name: GITHUB_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: github-platform-api-credentials
+                  key: token
                   optional: true
 
           # Port the application listens on inside the container.

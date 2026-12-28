@@ -84,3 +84,58 @@ class GitHubClient:
         else:
             pr = self.request("POST", "/pulls", {"title": f"Add pipeline {pipeline_id}", "head": branch, "base": self.base, "body": "Pipeline configuration submitted for review."})
         return {"pipeline_id": pipeline_id, "status": "awaiting_review", "pull_request_url": pr["html_url"], "pull_request_number": pr["number"]}
+
+    def submit_deletion(self, pipeline_id, filename, expected_content):
+        """Open or reuse a PR that only removes the currently synced definition."""
+        if not filename.endswith(".yaml") or "/" in filename or "\\" in filename:
+            raise PipelineConflict("Invalid pipeline definition path")
+        path = f"data-pipelines/dags/config/pipelines/{filename}"
+        encoded_path = quote(path, safe="/")
+        base_ref = quote(self.base, safe="")
+        branch = f"platform/delete-{pipeline_id}"
+        branch_ref = quote(branch, safe="")
+
+        base_file = self.request("GET", f"/contents/{encoded_path}?ref={base_ref}", allow_missing=True)
+        if base_file is None:
+            raise PipelineConflict("The pipeline definition no longer exists on the base branch")
+        try:
+            base_content = base64.b64decode(base_file["content"]).decode("utf-8")
+            file_sha = base_file["sha"]
+        except (KeyError, TypeError, ValueError, UnicodeError) as exc:
+            raise GitHubError("Unable to read the pipeline definition from GitHub") from exc
+        if base_content != expected_content:
+            raise PipelineConflict("The pipeline definition changed on GitHub; refresh before deleting")
+
+        base_info = self.request("GET", f"/git/ref/heads/{base_ref}")
+        base_sha = base_info["object"]["sha"]
+        branch_info = self.request("GET", f"/git/ref/heads/{branch_ref}", allow_missing=True)
+        if branch_info is None:
+            self.request("POST", "/git/refs", {"ref": f"refs/heads/{branch}", "sha": base_sha})
+            branch_sha = base_sha
+        else:
+            branch_sha = branch_info["object"]["sha"]
+
+        compare_path = f"/compare/{base_ref}...{branch_ref}"
+        diff = self.request("GET", compare_path).get("files")
+        if not isinstance(diff, list):
+            raise GitHubError("Unable to verify the deletion branch")
+        if not diff:
+            if branch_sha != base_sha:
+                raise PipelineConflict("The deletion branch is not based on the current Git revision")
+            self.request("DELETE", f"/contents/{encoded_path}", {
+                "message": f"Remove pipeline {pipeline_id}", "sha": file_sha, "branch": branch,
+            })
+            diff = self.request("GET", compare_path).get("files")
+        if not isinstance(diff, list) or len(diff) != 1 or not isinstance(diff[0], dict) or diff[0].get("filename") != path or diff[0].get("status") != "removed":
+            raise PipelineConflict("The deletion branch contains unexpected changes")
+
+        pulls_query = urlencode({"state": "open", "head": f"{self.owner}:{branch}", "base": self.base})
+        pulls = self.request("GET", f"/pulls?{pulls_query}")
+        if pulls:
+            pr = pulls[0]
+        else:
+            pr = self.request("POST", "/pulls", {
+                "title": f"Remove pipeline {pipeline_id}", "head": branch, "base": self.base,
+                "body": "Remove this pipeline configuration after review.",
+            })
+        return {"pipeline_id": pipeline_id, "status": "awaiting_review", "pull_request_url": pr["html_url"], "pull_request_number": pr["number"]}
