@@ -4,7 +4,7 @@ from airflow.sdk import dag, task
 
 from pipeline_lib.destinations import postgres as destination_connector
 from pipeline_lib.sources import api as source_connector
-from pipeline_lib.transformations.dbt import run_dbt_model
+from airflow.providers.standard.operators.trigger_dagrun import TriggerDagRunOperator
 
 logger = logging.getLogger(__name__)
 
@@ -29,8 +29,11 @@ def create_pipeline(config):
         loaded_records = load_records(formatted_records, config["destination"])
         check_records >> formatted_records
         if config["transformation"]["enabled"]:
-            run_dbt = task(task_id="run_dbt_model")(run_dbt_model)
-            dbt_run = run_dbt(config["transformation"]["model"])
-            loaded_records >> dbt_run
+            trigger_dbt = TriggerDagRunOperator(
+                task_id="trigger_dbt",
+                trigger_dag_id="daily_order_summary_dbt",
+                conf={"model": config["transformation"]["model"]},
+            )
+            loaded_records >> trigger_dbt
 
     return pipeline()

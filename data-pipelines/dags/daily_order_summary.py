@@ -1,5 +1,6 @@
-from airflow.sdk import dag
-from airflow.providers.standard.operators.bash import BashOperator
+from airflow.sdk import dag, get_current_context, task
+
+from pipeline_lib.transformations.dbt import run_dbt_model
 
 
 @dag(
@@ -7,18 +8,15 @@ from airflow.providers.standard.operators.bash import BashOperator
     schedule=None,
     catchup=False,
 )
-
 def daily_order_summary():
-    BashOperator(
-    task_id="run_dbt_restaurant_totals",
-    bash_command=(
-        "/home/airflow/dbt-venv/bin/dbt --log-path /tmp/dbt-logs run "
-        "--project-dir /opt/airflow/dags/repo/data-pipelines/dbt/order_analytics "
-        "--profiles-dir /opt/airflow/dags/repo/data-pipelines/dbt/order_analytics "
-        "--target-path /tmp/dbt-target "
-        "--select restaurant_totals"
-        ),
-    )
+    @task(task_id="run_dbt_model")
+    def execute_model():
+        context = get_current_context()
+        run_config = context["dag_run"].conf or {}
+        model = run_config.get("model", "restaurant_totals")
+        run_dbt_model(model)
+
+    execute_model()
 
 
 daily_order_summary()

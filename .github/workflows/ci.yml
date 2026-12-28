@@ -46,6 +46,24 @@ jobs:
       - name: Run pipeline tests
         run: uv run --locked python -m pytest -v
 
+  test-platform-api:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/pipeline-platform-api
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Run platform API tests
+        run: uv run --locked python -m pytest -v
+
   build-and-push-image:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [unit-test, test-pipelines]

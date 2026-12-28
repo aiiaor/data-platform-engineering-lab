@@ -14,19 +14,34 @@ def _non_empty_string(section: dict, key: str, section_name: str) -> str:
     return value
 
 
+def _reject_unknown(section: dict, allowed: set[str], field: str) -> None:
+    unknown = set(section) - allowed
+    if unknown:
+        names = sorted(str(key) for key in unknown)
+        raise ValueError(f"'{field}' contains unsupported fields: {names}")
+
+
 def load_pipeline_config(config_path: Path) -> dict:
     with config_path.open(encoding="utf-8") as config_file:
         config = yaml.safe_load(config_file)
+    return validate_pipeline_config(config)
 
+
+def validate_pipeline_config(config: object) -> dict:
+    """Validate a parsed pipeline definition for both Airflow and the API."""
     if not isinstance(config, dict):
         raise ValueError("Pipeline configuration must be a YAML mapping")
 
+    _reject_unknown(config, {"pipeline", "source", "destination", "transformation"}, "config")
     pipeline = config.get("pipeline")
     if not isinstance(pipeline, dict):
         raise ValueError("'pipeline' must be a YAML mapping")
+    _reject_unknown(pipeline, {"name", "schedule"}, "pipeline")
     name = pipeline.get("name")
     if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", name):
         raise ValueError("'pipeline.name' must contain only letters, numbers, underscores or hyphens")
+    if len(name) > 250:
+        raise ValueError("'pipeline.name' must be 250 characters or fewer")
     if "schedule" not in pipeline:
         raise ValueError("'pipeline.schedule' is required")
     if pipeline["schedule"] is not None:
@@ -35,6 +50,7 @@ def load_pipeline_config(config_path: Path) -> dict:
     source = config.get("source")
     if not isinstance(source, dict):
         raise ValueError("'source' must be a YAML mapping")
+    _reject_unknown(source, {"type", "connection_id", "endpoint", "records_path"}, "source")
     source_type = _non_empty_string(source, "type", "source")
     if source_type not in SUPPORTED_SOURCE_TYPES:
         raise ValueError(f"Unsupported source.type: {source_type!r}")
@@ -52,6 +68,7 @@ def load_pipeline_config(config_path: Path) -> dict:
     destination = config.get("destination")
     if not isinstance(destination, dict):
         raise ValueError("'destination' must be a YAML mapping")
+    _reject_unknown(destination, {"type", "connection_id", "table", "columns", "write_mode", "unique_key", "updated_at_column"}, "destination")
     destination_type = _non_empty_string(destination, "type", "destination")
     if destination_type not in SUPPORTED_DESTINATION_TYPES:
         raise ValueError(f"Unsupported destination.type: {destination_type!r}")
@@ -69,7 +86,7 @@ def load_pipeline_config(config_path: Path) -> dict:
             raise ValueError("Each destination column must be a mapping")
         unknown = set(column) - {"name", "source_field"}
         if unknown:
-            raise ValueError(f"Unknown column fields: {sorted(unknown)}")
+            raise ValueError(f"Unknown column fields: {sorted(str(key) for key in unknown)}")
         name = _non_empty_string(column, "name", "column")
         if not re.fullmatch(r"[a-z_][a-z0-9_]*", name):
             raise ValueError("Destination column names must be lowercase SQL identifiers")
@@ -104,9 +121,7 @@ def load_pipeline_config(config_path: Path) -> dict:
     if not isinstance(transformation, dict):
         raise ValueError("'transformation' must be a YAML mapping")
 
-    unknown = set(transformation) - {"enabled", "model"}
-    if unknown:
-        raise ValueError(f"Unknown transformation fields: {sorted(unknown)}")
+    _reject_unknown(transformation, {"enabled", "model"}, "transformation")
 
     if not isinstance(transformation.get("enabled"), bool):
         raise ValueError("'transformation.enabled' must be true or false")

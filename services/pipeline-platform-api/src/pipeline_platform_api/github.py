@@ -1,0 +1,86 @@
+import base64
+import os
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote, urlencode
+from urllib.request import Request, urlopen
+import json
+
+
+class GitHubError(Exception):
+    pass
+
+
+class GitHubConfigurationError(GitHubError):
+    pass
+
+
+class PipelineConflict(Exception):
+    pass
+
+
+class GitHubClient:
+    def __init__(self):
+        self.token = os.getenv("GITHUB_TOKEN")
+        self.repository = os.getenv("GITHUB_REPOSITORY")
+        self.base = os.getenv("GITHUB_BASE_BRANCH", "main")
+        if not self.token or not self.repository or len(self.repository.split("/")) != 2:
+            raise GitHubConfigurationError("GitHub integration is not configured")
+        self.owner = self.repository.split("/")[0]
+        self.url = f"https://api.github.com/repos/{self.repository}"
+
+    def request(self, method, path, payload=None, allow_missing=False, allow_conflict=False):
+        data = json.dumps(payload).encode() if payload is not None else None
+        request = Request(self.url + path, data=data, method=method, headers={
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {self.token}",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "Content-Type": "application/json",
+        })
+        try:
+            with urlopen(request, timeout=15) as response:
+                return json.load(response)
+        except HTTPError as exc:
+            if allow_missing and exc.code == 404:
+                return None
+            if allow_conflict and exc.code == 422:
+                return None
+            raise GitHubError(f"GitHub request failed (HTTP {exc.code})") from exc
+        except (URLError, TimeoutError, OSError) as exc:
+            raise GitHubError("Unable to reach GitHub") from exc
+
+    def submit(self, pipeline_id, yaml_text):
+        path = f"data-pipelines/dags/config/pipelines/{pipeline_id}.yaml"
+        encoded_path = quote(path, safe="/")
+        branch = f"platform/pipeline-{pipeline_id}"
+        ref = quote(self.base, safe="")
+        existing = self.request("GET", f"/contents/{encoded_path}?ref={ref}", allow_missing=True)
+        if existing is not None:
+            raise PipelineConflict("A pipeline with this ID already exists on the base branch")
+
+        pulls_query = urlencode({"state": "open", "head": f"{self.owner}:{branch}", "base": self.base})
+        pulls = self.request("GET", f"/pulls?{pulls_query}")
+        branch_ref = quote(branch, safe="")
+        branch_info = self.request("GET", f"/git/ref/heads/{branch_ref}", allow_missing=True)
+        if branch_info is None:
+            base_info = self.request("GET", f"/git/ref/heads/{ref}")
+            self.request("POST", "/git/refs", {"ref": f"refs/heads/{branch}", "sha": base_info["object"]["sha"]}, allow_conflict=True)
+
+        branch_file = self.request("GET", f"/contents/{encoded_path}?ref={branch_ref}", allow_missing=True)
+        if branch_file is not None:
+            try:
+                existing_text = base64.b64decode(branch_file["content"], validate=False).decode("utf-8")
+            except (KeyError, ValueError, UnicodeError) as exc:
+                raise GitHubError("Unable to read the existing pipeline branch") from exc
+            if existing_text != yaml_text:
+                raise PipelineConflict("An open submission with this ID has different configuration")
+        elif pulls:
+            raise PipelineConflict("The existing pull request does not contain this configuration")
+        else:
+            content = base64.b64encode(yaml_text.encode()).decode()
+            self.request("PUT", f"/contents/{encoded_path}", {"message": f"Add pipeline {pipeline_id}", "content": content, "branch": branch})
+
+        if pulls:
+            pr = pulls[0]
+        else:
+            pr = self.request("POST", "/pulls", {"title": f"Add pipeline {pipeline_id}", "head": branch, "base": self.base, "body": "Pipeline configuration submitted for review."})
+        return {"pipeline_id": pipeline_id, "status": "awaiting_review", "pull_request_url": pr["html_url"], "pull_request_number": pr["number"]}
