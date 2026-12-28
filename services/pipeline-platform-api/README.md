@@ -1,6 +1,6 @@
 # Pipeline Platform API
 
-This service validates pipeline definitions, previews YAML, and opens pull requests for review. It does not create DAGs, verify connections or dbt models, or authorize users.
+This service validates pipeline definitions, previews YAML, lists available dbt models and Airflow connections, and opens pull requests for review. It does not create DAGs or authorize platform users.
 
 ## Run locally
 
@@ -46,4 +46,12 @@ Set `GITHUB_REPOSITORY` to `owner/repository`, `GITHUB_BASE_BRANCH` to the branc
 
 Send the same pipeline JSON used for preview to `POST /api/v1/pipelines`. The API creates a branch and opens a pull request. A successful response contains the pipeline ID, `awaiting_review` status, and pull request URL. Repeating an identical submission while its PR is open returns the existing PR. A different submission with the same ID or an ID already present on the base branch returns HTTP 409.
 
-The API validates configuration syntax but does not yet check whether a connection or dbt model exists, or authorize users. The PR must be reviewed and merged before git-sync can deliver it to Airflow.
+Before opening a PR, submission checks that the source ID is an Airflow HTTP connection and the destination ID is an Airflow PostgreSQL connection. When transformation is enabled, it also verifies that the selected model is in the API's current dbt project copy. Missing IDs or models return 422; an unavailable catalog returns 503. The preview endpoint checks configuration syntax only. The PR must be reviewed and merged before git-sync can deliver it to Airflow.
+
+## List Airflow connections
+
+`GET /api/v1/sources` lists Airflow `http` connections as `api` sources; `GET /api/v1/destinations` lists `postgres` connections as PostgreSQL destinations. Each item contains only `connection_id` and `type`. The API does not return hostnames, usernames, passwords, or connection extras. It reads every page of the Airflow connection catalog and returns 503 if the catalog is unavailable, rather than an incomplete list.
+
+The platform API needs `AIRFLOW_API_URL`, `AIRFLOW_API_USERNAME`, and `AIRFLOW_API_PASSWORD`. The Kubernetes deployment references the `username` and `password` keys in the optional `airflow-platform-api-credentials` Secret in the `platform-api` namespace. Create this Secret separately with an Airflow account permitted to read connections, then restart the API Pod so it reads the values. Keep actual credentials out of Git. This implementation uses the username/password `/auth/token` flow; it requires an Airflow auth manager that supports this flow.
+
+Airflow's catalog covers connections stored in its metadata database. Connections supplied only through environment variables or a secrets backend may not be listed. Listing a connection does not verify that it is reachable or appropriate for a given user. The platform currently has no user authorization, so do not expose these endpoints beyond trusted lab users.

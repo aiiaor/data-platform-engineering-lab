@@ -6,6 +6,7 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
 from pipeline_lib.config import validate_pipeline_config
+from pipeline_platform_api.airflow import AirflowCatalogError, list_connections
 from pipeline_platform_api.dbt import DbtListingError, list_dbt_models
 from pipeline_platform_api.github import GitHubClient, GitHubConfigurationError, GitHubError, PipelineConflict
 
@@ -28,6 +29,22 @@ def get_dbt_models() -> dict[str, list[str]]:
         return {"models": list_dbt_models()}
     except DbtListingError as exc:
         raise HTTPException(status_code=503, detail="Unable to load dbt models") from exc
+
+
+@app.get("/api/v1/sources")
+def get_sources() -> dict[str, list[dict[str, str]]]:
+    try:
+        return {"sources": list_connections("http")}
+    except AirflowCatalogError as exc:
+        raise HTTPException(status_code=503, detail="Unable to load Airflow connections") from exc
+
+
+@app.get("/api/v1/destinations")
+def get_destinations() -> dict[str, list[dict[str, str]]]:
+    try:
+        return {"destinations": list_connections("postgres")}
+    except AirflowCatalogError as exc:
+        raise HTTPException(status_code=503, detail="Unable to load Airflow connections") from exc
 
 
 @app.post("/api/v1/pipelines/preview", response_model=PreviewResponse)
@@ -53,6 +70,18 @@ def preview_pipeline(config: dict[str, Any]) -> PreviewResponse:
 @app.post("/api/v1/pipelines", status_code=201)
 def create_pipeline(config: dict[str, Any]) -> dict[str, Any]:
     preview = preview_pipeline(config)
+    source_id = config["source"]["connection_id"]
+    if source_id not in {item["connection_id"] for item in get_sources()["sources"]}:
+        raise HTTPException(
+            status_code=422,
+            detail=[{"field": "source.connection_id", "message": f"API source connection '{source_id}' was not found"}],
+        )
+    destination_id = config["destination"]["connection_id"]
+    if destination_id not in {item["connection_id"] for item in get_destinations()["destinations"]}:
+        raise HTTPException(
+            status_code=422,
+            detail=[{"field": "destination.connection_id", "message": f"PostgreSQL destination connection '{destination_id}' was not found"}],
+        )
     transformation = config["transformation"]
     if transformation["enabled"]:
         model = transformation["model"]

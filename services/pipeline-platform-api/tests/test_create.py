@@ -9,6 +9,17 @@ from pipeline_platform_api.main import app
 client = TestClient(app)
 
 
+@pytest.fixture(autouse=True)
+def existing_connections(monkeypatch):
+    def list_existing(connection_type):
+        if connection_type == "http":
+            return [{"connection_id": "orders_api", "type": "api"}]
+        if connection_type == "postgres":
+            return [{"connection_id": "postgres", "type": "postgres"}]
+        raise AssertionError(f"Unexpected connection type: {connection_type}")
+    monkeypatch.setattr("pipeline_platform_api.main.list_connections", list_existing)
+
+
 @pytest.fixture
 def definition():
     return {
@@ -40,6 +51,7 @@ def test_invalid_submission_never_calls_github(monkeypatch, definition):
         raise AssertionError("GitHub should not be called")
     monkeypatch.setattr("pipeline_platform_api.main.GitHubClient", forbidden)
     monkeypatch.setattr("pipeline_platform_api.main.list_dbt_models", forbidden)
+    monkeypatch.setattr("pipeline_platform_api.main.list_connections", forbidden)
     assert client.post("/api/v1/pipelines", json=definition).status_code == 422
 
 
@@ -94,3 +106,38 @@ def test_disabled_transformation_skips_model_lookup(monkeypatch, definition):
     monkeypatch.setattr("pipeline_platform_api.main.list_dbt_models", forbidden)
     monkeypatch.setattr("pipeline_platform_api.main.GitHubClient", FakeGitHub)
     assert client.post("/api/v1/pipelines", json=definition).status_code == 201
+
+
+@pytest.mark.parametrize(
+    ("section", "connection_id", "message"),
+    [
+        ("source", "missing_source", "API source connection 'missing_source' was not found"),
+        ("destination", "missing_target", "PostgreSQL destination connection 'missing_target' was not found"),
+        ("source", "postgres", "API source connection 'postgres' was not found"),
+        ("destination", "orders_api", "PostgreSQL destination connection 'orders_api' was not found"),
+    ],
+)
+def test_unknown_or_wrong_type_connection_does_not_call_github(monkeypatch, definition, section, connection_id, message):
+    definition[section]["connection_id"] = connection_id
+    def forbidden():
+        raise AssertionError("GitHub should not be called")
+    monkeypatch.setattr("pipeline_platform_api.main.GitHubClient", forbidden)
+    response = client.post("/api/v1/pipelines", json=definition)
+    assert response.status_code == 422
+    assert response.json()["detail"] == [{"field": f"{section}.connection_id", "message": message}]
+
+
+@pytest.mark.parametrize("failed_type", ["http", "postgres"])
+def test_catalog_unavailable_does_not_call_github(monkeypatch, definition, failed_type):
+    from pipeline_platform_api.airflow import AirflowCatalogError
+    def list_existing(connection_type):
+        if connection_type == failed_type:
+            raise AirflowCatalogError("private details")
+        return [{"connection_id": "orders_api", "type": "api"}]
+    def forbidden():
+        raise AssertionError("GitHub should not be called")
+    monkeypatch.setattr("pipeline_platform_api.main.list_connections", list_existing)
+    monkeypatch.setattr("pipeline_platform_api.main.GitHubClient", forbidden)
+    response = client.post("/api/v1/pipelines", json=definition)
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Unable to load Airflow connections"}

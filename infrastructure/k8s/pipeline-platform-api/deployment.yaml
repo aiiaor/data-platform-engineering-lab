@@ -33,7 +33,7 @@ spec:
         - name: pipeline-platform-api
 
           # Docker image to run.
-          image: pipeline-platform-api:lab3
+          image: pipeline-platform-api:lab4
 
           # When to download the image.
           imagePullPolicy: IfNotPresent
@@ -42,6 +42,20 @@ spec:
           env:
             - name: DBT_POSTGRES_PASSWORD
               value: "listing-only"
+            - name: AIRFLOW_API_URL
+              value: "http://airflow-api-server.airflow-lab.svc.cluster.local:8080"
+            - name: AIRFLOW_API_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: airflow-platform-api-credentials
+                  key: username
+                  optional: true
+            - name: AIRFLOW_API_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: airflow-platform-api-credentials
+                  key: password
+                  optional: true
 
           # Port the application listens on inside the container.
           ports:
