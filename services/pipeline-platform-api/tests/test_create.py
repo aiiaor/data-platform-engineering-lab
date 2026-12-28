@@ -21,6 +21,7 @@ def definition():
 
 def test_valid_submission_opens_pr(monkeypatch, definition):
     calls = []
+    monkeypatch.setattr("pipeline_platform_api.main.list_dbt_models", lambda: ["restaurant_totals"])
     class FakeGitHub:
         def submit(self, pipeline_id, yaml_text):
             calls.append((pipeline_id, yaml.safe_load(yaml_text)))
@@ -38,11 +39,13 @@ def test_invalid_submission_never_calls_github(monkeypatch, definition):
     def forbidden():
         raise AssertionError("GitHub should not be called")
     monkeypatch.setattr("pipeline_platform_api.main.GitHubClient", forbidden)
+    monkeypatch.setattr("pipeline_platform_api.main.list_dbt_models", forbidden)
     assert client.post("/api/v1/pipelines", json=definition).status_code == 422
 
 
 def test_existing_pipeline_returns_conflict(monkeypatch, definition):
     from pipeline_platform_api.github import PipelineConflict
+    monkeypatch.setattr("pipeline_platform_api.main.list_dbt_models", lambda: ["restaurant_totals"])
     class FakeGitHub:
         def submit(self, pipeline_id, yaml_text):
             raise PipelineConflict("Pipeline already exists")
@@ -51,6 +54,43 @@ def test_existing_pipeline_returns_conflict(monkeypatch, definition):
 
 
 def test_missing_github_config_returns_503(monkeypatch, definition):
+    monkeypatch.setattr("pipeline_platform_api.main.list_dbt_models", lambda: ["restaurant_totals"])
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
     monkeypatch.delenv("GITHUB_REPOSITORY", raising=False)
     assert client.post("/api/v1/pipelines", json=definition).status_code == 503
+
+
+def test_missing_model_rejected_before_github(monkeypatch, definition):
+    monkeypatch.setattr("pipeline_platform_api.main.list_dbt_models", lambda: ["another_model"])
+    def forbidden():
+        raise AssertionError("GitHub should not be called")
+    monkeypatch.setattr("pipeline_platform_api.main.GitHubClient", forbidden)
+    response = client.post("/api/v1/pipelines", json=definition)
+    assert response.status_code == 422
+    assert response.json()["detail"] == [{"field": "transformation.model", "message": "dbt model 'restaurant_totals' was not found"}]
+
+
+def test_dbt_unavailable_does_not_call_github(monkeypatch, definition):
+    from pipeline_platform_api.dbt import DbtListingError
+    def unavailable():
+        raise DbtListingError("internal details")
+    def forbidden():
+        raise AssertionError("GitHub should not be called")
+    monkeypatch.setattr("pipeline_platform_api.main.list_dbt_models", unavailable)
+    monkeypatch.setattr("pipeline_platform_api.main.GitHubClient", forbidden)
+    response = client.post("/api/v1/pipelines", json=definition)
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Unable to load dbt models"}
+
+
+def test_disabled_transformation_skips_model_lookup(monkeypatch, definition):
+    definition["transformation"] = {"enabled": False}
+    def forbidden():
+        raise AssertionError("dbt should not be called")
+    class FakeGitHub:
+        def submit(self, pipeline_id, yaml_text):
+            assert yaml.safe_load(yaml_text)["transformation"] == {"enabled": False}
+            return {"pipeline_id": pipeline_id}
+    monkeypatch.setattr("pipeline_platform_api.main.list_dbt_models", forbidden)
+    monkeypatch.setattr("pipeline_platform_api.main.GitHubClient", FakeGitHub)
+    assert client.post("/api/v1/pipelines", json=definition).status_code == 201

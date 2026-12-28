@@ -53,6 +53,14 @@ def preview_pipeline(config: dict[str, Any]) -> PreviewResponse:
 @app.post("/api/v1/pipelines", status_code=201)
 def create_pipeline(config: dict[str, Any]) -> dict[str, Any]:
     preview = preview_pipeline(config)
+    transformation = config["transformation"]
+    if transformation["enabled"]:
+        model = transformation["model"]
+        if model not in get_dbt_models()["models"]:
+            raise HTTPException(
+                status_code=422,
+                detail=[{"field": "transformation.model", "message": f"dbt model '{model}' was not found"}],
+            )
     try:
         return GitHubClient().submit(config["pipeline"]["name"], preview.yaml)
     except GitHubConfigurationError as exc:
