@@ -1,0 +1,64 @@
+# Which Kubernetes API understands this type of resource.
+apiVersion: apps/v1
+
+# The type of resource you want Kubernetes to create.
+kind: Deployment
+
+# Information that identifies the Deployment itself.
+metadata:
+  name: pipeline-platform-api
+  labels:
+    app: pipeline-platform-api
+
+# The desired configuration for this Deployment.
+spec:
+  replicas: 1
+
+  # Find the Pods that belong to this Deployment.
+  selector:
+    matchLabels:
+      app: pipeline-platform-api
+
+  # Blueprint for the Pods the Deployment creates.
+  template:
+    metadata:
+      # Labels to attach to each created Pod.
+      labels:
+        app: pipeline-platform-api
+
+    # Configuration for each Pod.
+    spec:
+      containers:
+        # Name of the container inside each Pod.
+        - name: pipeline-platform-api
+
+          # Docker image to run.
+          image: pipeline-platform-api:lab1
+
+          # When to download the image.
+          imagePullPolicy: IfNotPresent
+
+          # Port the application listens on inside the container.
+          ports:
+            - containerPort: 8000
+
+          volumeMounts:
+            - name: dbt-project
+              mountPath: /workspace/git
+              readOnly: true
+        
+        - name: git-sync
+          image: registry.k8s.io/git-sync/git-sync:v4.4.0
+          args:
+            - --repo=https://github.com/aiiaor/data-platform-engineering-lab.git
+            - --ref=main
+            - --root=/workspace/git
+            - --link=repo
+            - --period=30s
+          volumeMounts:
+            - name: dbt-project
+              mountPath: /workspace/git
+
+      volumes:
+        - name: dbt-project
+          emptyDir: {}

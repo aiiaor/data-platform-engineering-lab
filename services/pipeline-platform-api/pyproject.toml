@@ -4,6 +4,8 @@ version = "0.1.0"
 description = "Validate pipeline definitions and preview YAML"
 requires-python = ">=3.12"
 dependencies = [
+    "dbt-core==1.12.8",
+    "dbt-postgres==1.11.0",
     "fastapi>=0.115,<1",
     "pyyaml>=6,<7",
     "uvicorn>=0.30,<1",
