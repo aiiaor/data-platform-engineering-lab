@@ -1,3 +1,6 @@
+import io
+from urllib.error import HTTPError
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -5,49 +8,29 @@ from pipeline_platform_api import airflow
 from pipeline_platform_api.main import app
 
 client = TestClient(app)
-HEADERS = {"Authorization": "Bearer test-token"}
 
 
 @pytest.fixture(autouse=True)
 def configured(monkeypatch):
-    monkeypatch.setenv("PLATFORM_CONTROL_TOKEN", "test-token")
+    monkeypatch.delenv("PLATFORM_CONTROL_TOKEN", raising=False)
     monkeypatch.setattr("pipeline_platform_api.main.pipeline_source", lambda name: ("orders.yaml", "pipeline content") if name == "orders" else None)
 
 
-@pytest.mark.parametrize("method,path", [
-    ("get", "/api/v1/control/access"),
-    ("post", "/api/v1/pipelines/orders/runs"),
-    ("patch", "/api/v1/pipelines/orders/pause"),
-    ("post", "/api/v1/pipelines/orders/runs/run_1/stop"),
-    ("post", "/api/v1/pipelines/orders/deletion-requests"),
-])
-def test_controls_require_a_valid_token(monkeypatch, method, path):
-    def forbidden(*args, **kwargs):
-        raise AssertionError("External service must not be called")
-    monkeypatch.setattr("pipeline_platform_api.main.pipeline_source", forbidden)
-    kwargs = {"json": {"is_paused": True}} if method == "patch" else {}
-    assert getattr(client, method)(path, **kwargs).status_code == 401
-    assert getattr(client, method)(path, headers={"Authorization": "Bearer wrong"}, **kwargs).status_code == 401
-    monkeypatch.delenv("PLATFORM_CONTROL_TOKEN")
-    assert getattr(client, method)(path, headers=HEADERS, **kwargs).status_code == 503
-
-
-def test_control_access_and_pipeline_scope(monkeypatch):
-    assert client.get("/api/v1/control/access", headers=HEADERS).json() == {"authorized": True}
+def test_unknown_pipeline_is_rejected_without_calling_airflow(monkeypatch):
     def forbidden(*args, **kwargs):
         raise AssertionError("Airflow must not be called")
     monkeypatch.setattr("pipeline_platform_api.main.trigger_pipeline", forbidden)
-    assert client.post("/api/v1/pipelines/not_in_catalog/runs", headers=HEADERS).status_code == 404
+    assert client.post("/api/v1/pipelines/not_in_catalog/runs").status_code == 404
 
 
 def test_run_pause_and_stop_routes(monkeypatch):
     monkeypatch.setattr("pipeline_platform_api.main.trigger_pipeline", lambda dag: {"dag_run_id": "manual__1", "state": "queued"})
     monkeypatch.setattr("pipeline_platform_api.main.set_pipeline_paused", lambda dag, value: {"is_paused": value})
     monkeypatch.setattr("pipeline_platform_api.main.stop_pipeline_run", lambda dag, run: {"dag_run_id": run, "state": "failed"})
-    assert client.post("/api/v1/pipelines/orders/runs", headers=HEADERS).status_code == 202
-    assert client.patch("/api/v1/pipelines/orders/pause", headers=HEADERS, json={"is_paused": True}).json() == {"is_paused": True}
-    assert client.patch("/api/v1/pipelines/orders/pause", headers=HEADERS, json={"is_paused": "false"}).status_code == 422
-    response = client.post("/api/v1/pipelines/orders/runs/manual__1/stop", headers=HEADERS)
+    assert client.post("/api/v1/pipelines/orders/runs").status_code == 202
+    assert client.patch("/api/v1/pipelines/orders/pause", json={"is_paused": True}).json() == {"is_paused": True}
+    assert client.patch("/api/v1/pipelines/orders/pause", json={"is_paused": "false"}).status_code == 422
+    response = client.post("/api/v1/pipelines/orders/runs/manual__1/stop")
     assert response.status_code == 202 and response.json()["state"] == "failed"
 
 
@@ -58,7 +41,7 @@ def test_delete_requests_pr_without_deleting_airflow_dag(monkeypatch):
             calls.append(args)
             return {"pipeline_id": "orders", "status": "awaiting_review", "pull_request_url": "https://github.com/example/repo/pull/3"}
     monkeypatch.setattr("pipeline_platform_api.main.GitHubClient", GitHub)
-    response = client.post("/api/v1/pipelines/orders/deletion-requests", headers=HEADERS)
+    response = client.post("/api/v1/pipelines/orders/deletion-requests")
     assert response.status_code == 202
     assert response.json()["status"] == "awaiting_review"
     assert calls == [("orders", "orders.yaml", "pipeline content")]
@@ -110,11 +93,42 @@ def test_completed_run_cannot_be_stopped(monkeypatch):
     assert calls == ["GET"]
 
 
+@pytest.mark.parametrize("missing_on", ["GET", "PATCH"])
+def test_stop_returns_404_when_airflow_run_is_missing(monkeypatch, missing_on):
+    monkeypatch.setattr(airflow, "_authenticate", lambda: ("http://airflow", "token"))
+    calls = []
+
+    def urlopen(request, timeout):
+        method = request.get_method()
+        calls.append(method)
+        if method == missing_on:
+            raise HTTPError(request.full_url, 404, "Not Found", {}, None)
+        return io.BytesIO(b'{"state": "running"}')
+
+    monkeypatch.setattr(airflow, "urlopen", urlopen)
+    response = client.post("/api/v1/pipelines/orders/runs/missing-run/stop")
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Pipeline run not found in Airflow"}
+    assert calls == (["GET"] if missing_on == "GET" else ["GET", "PATCH"])
+
+
+def test_stop_keeps_other_airflow_errors_as_503(monkeypatch):
+    monkeypatch.setattr(airflow, "_authenticate", lambda: ("http://airflow", "token"))
+
+    def urlopen(request, timeout):
+        raise HTTPError(request.full_url, 500, "Internal Server Error", {}, None)
+
+    monkeypatch.setattr(airflow, "urlopen", urlopen)
+    response = client.post("/api/v1/pipelines/orders/runs/manual__1/stop")
+    assert response.status_code == 503
+    assert "Could not confirm" in response.json()["detail"]
+
+
 def test_run_error_explains_the_result_may_be_unknown(monkeypatch):
     def fail(_):
         raise airflow.AirflowCatalogError("internal detail")
     monkeypatch.setattr("pipeline_platform_api.main.trigger_pipeline", fail)
-    response = client.post("/api/v1/pipelines/orders/runs", headers=HEADERS)
+    response = client.post("/api/v1/pipelines/orders/runs")
     assert response.status_code == 503
     assert "Check run history" in response.json()["detail"]
     assert "internal detail" not in response.text

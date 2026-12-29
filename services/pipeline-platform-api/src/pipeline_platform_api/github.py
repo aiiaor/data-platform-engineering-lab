@@ -225,6 +225,69 @@ class GitHubClient:
         pr = pulls[0] if pulls else self.request("POST", "/pulls", {"title": f"Remove transformation pipeline {pipeline_id}", "head": branch, "base": self.base, "body": "Remove this pipeline and dbt model after review. Check downstream dependencies before merging."})
         return {"pipeline_id": pipeline_id, "status": "awaiting_review", "pull_request_url": pr["html_url"], "pull_request_number": pr["number"]}
 
+    def submit_edit(self, pipeline_id, files):
+        """Open or reuse a PR with only the requested edits to current files."""
+        base_ref = quote(self.base, safe="")
+        branch = f"platform/edit-{pipeline_id}"
+        branch_ref = quote(branch, safe="")
+        base = self.request("GET", f"/git/ref/heads/{base_ref}")["object"]["sha"]
+        changed = {path: new for path, (old, new) in files.items() if old != new}
+        if not changed:
+            raise PipelineConflict("No changes to submit")
+        for path, (old, _) in files.items():
+            item = self.request("GET", f"/contents/{quote(path, safe='/')}?ref={base}", allow_missing=True)
+            if item is None:
+                raise PipelineConflict("The pipeline files changed on GitHub; refresh before editing")
+            try:
+                actual = base64.b64decode(item["content"]).decode("utf-8")
+            except (KeyError, TypeError, ValueError, UnicodeError) as exc:
+                raise GitHubError("Unable to read the pipeline files from GitHub") from exc
+            if actual != old:
+                raise PipelineConflict("The pipeline files changed on GitHub; refresh before editing")
+        info = self.request("GET", f"/git/ref/heads/{branch_ref}", allow_missing=True)
+        if info is None:
+            self.request("POST", "/git/refs", {"ref": f"refs/heads/{branch}", "sha": base}, allow_conflict=True)
+            info = self.request("GET", f"/git/ref/heads/{branch_ref}")
+        head = info["object"]["sha"]
+        comparison = self.request("GET", f"/compare/{base}...{head}")
+        diff = comparison.get("files")
+        if not isinstance(diff, list):
+            raise GitHubError("Unable to verify the edit branch")
+        expected = {(path, "modified") for path in changed}
+        actual_diff = {(entry.get("filename"), entry.get("status")) for entry in diff if isinstance(entry, dict)}
+        if diff:
+            if len(diff) != len(expected) or actual_diff != expected:
+                raise PipelineConflict("The edit branch contains unexpected changes")
+            for path, wanted in changed.items():
+                item = self.request("GET", f"/contents/{quote(path, safe='/')}?ref={head}")
+                try:
+                    content = base64.b64decode(item["content"]).decode("utf-8")
+                except (KeyError, TypeError, ValueError, UnicodeError) as exc:
+                    raise GitHubError("Unable to read the edit branch") from exc
+                if content != wanted:
+                    raise PipelineConflict("An existing edit has different changes")
+        else:
+            if head != base:
+                if comparison.get("status") != "behind" or comparison.get("ahead_by") != 0:
+                    raise PipelineConflict("The edit branch contains unexpected changes")
+                self.request("PATCH", f"/git/refs/heads/{branch_ref}", {"sha": base, "force": False})
+            commit = self.request("GET", f"/git/commits/{base}")
+            tree = self.request("POST", "/git/trees", {"base_tree": commit["tree"]["sha"], "tree": [
+                {"path": path, "mode": "100644", "type": "blob", "content": content}
+                for path, content in changed.items()
+            ]})
+            new_commit = self.request("POST", "/git/commits", {"message": f"Edit pipeline {pipeline_id}", "tree": tree["sha"], "parents": [base]})
+            self.request("PATCH", f"/git/refs/heads/{branch_ref}", {"sha": new_commit["sha"], "force": False})
+        if self.request("GET", f"/git/ref/heads/{base_ref}")["object"]["sha"] != base:
+            raise PipelineConflict("The base branch changed; refresh before editing")
+        final = self.request("GET", f"/compare/{base_ref}...{branch_ref}").get("files")
+        if not isinstance(final, list) or len(final) != len(expected) or {(x.get("filename"), x.get("status")) for x in final if isinstance(x, dict)} != expected:
+            raise PipelineConflict("The edit branch contains unexpected changes")
+        query = urlencode({"state": "open", "head": f"{self.owner}:{branch}", "base": self.base})
+        pulls = self.request("GET", f"/pulls?{query}")
+        pr = pulls[0] if pulls else self.request("POST", "/pulls", {"title": f"Edit pipeline {pipeline_id}", "head": branch, "base": self.base, "body": "Pipeline changes submitted for review. The destination configuration remains unchanged."})
+        return {"pipeline_id": pipeline_id, "status": "awaiting_review", "pull_request_url": pr["html_url"], "pull_request_number": pr["number"]}
+
     def submit_deletion(self, pipeline_id, filename, expected_content):
         """Open or reuse a PR that only removes the currently synced definition."""
         if not filename.endswith(".yaml") or "/" in filename or "\\" in filename:

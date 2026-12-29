@@ -61,7 +61,6 @@ def test_existing_pipeline_name_is_rejected(monkeypatch, payload):
 
 def test_deletion_includes_synced_yaml_and_model(monkeypatch, tmp_path, payload):
     import pipeline_platform_api.main as main
-    monkeypatch.setenv('PLATFORM_CONTROL_TOKEN', 'control-token')
     definition = {key: payload[key] for key in ('pipeline', 'destination', 'model')}
     (tmp_path / 'models' / 'platform').mkdir(parents=True)
     (tmp_path / 'models' / 'platform' / 'sales.sql').write_text('select 1\n')
@@ -73,6 +72,6 @@ def test_deletion_includes_synced_yaml_and_model(monkeypatch, tmp_path, payload)
             calls.append(args)
             return {'status': 'awaiting_review'}
     monkeypatch.setattr(main, 'GitHubClient', GitHub)
-    result = client.post('/api/v1/pipelines/daily_sales/deletion-requests', headers={'Authorization': 'Bearer control-token'})
+    result = client.post('/api/v1/pipelines/daily_sales/deletion-requests')
     assert result.status_code == 202
     assert calls[0][1] == 'daily_sales.yaml' and calls[0][3:] == ('sales', 'select 1\n')

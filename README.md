@@ -1,13 +1,13 @@
 # Soft serve — Data Platform Engineering Lab
 
-Soft serve is a hands-on data platform lab for defining and operating data pipelines through a web interface. A user selects an API source, a PostgreSQL destination, and an optional Airflow transformation DAG. The platform validates the definition, previews its YAML, and proposes it as a GitHub pull request.
+Soft serve is a hands-on data platform lab for defining and operating data pipelines through a web interface. Users can import data from an API into PostgreSQL or transform existing PostgreSQL data with a new dbt model. The platform validates each submission and proposes the generated files in a GitHub pull request.
 
 The project brings together infrastructure, orchestration, data transformation, observability, and platform tooling in a local Kubernetes environment. It is a learning and portfolio project, not a production-ready service.
 
 ## What it demonstrates
 
 - **Self-service pipeline definitions:** a React UI and FastAPI service create reviewable PRs for API ingestion or dbt transformations of existing PostgreSQL tables.
-- **Git-driven orchestration:** Airflow's git-sync pulls merged YAML definitions; a DAG factory parses them into ingestion DAGs.
+- **Git-driven orchestration:** Airflow's git-sync pulls merged definitions and dbt models; a DAG factory creates ingestion or transformation DAGs.
 - **Data movement and transformation:** an example API provides orders, an Airflow pipeline writes them to PostgreSQL, and an optional separate DAG runs a dbt model.
 - **Platform operations:** Docker, Kubernetes, Helm, Terraform, Argo CD, and GitHub Actions are used across the lab.
 - **Observability:** an Airflow StatsD ServiceMonitor is provided for a Prometheus Operator installation; Grafana can visualize collected metrics.
@@ -23,6 +23,11 @@ flowchart LR
     PR -->|review and merge| Git[Git main branch]
     Git -->|git-sync| Factory[Airflow DAG factory]
     Factory --> Ingest[Generated ingestion DAG]
+    Factory --> GeneratedTransform[Generated transformation DAG]
+    Git -->|git-sync dbt model| GeneratedDBT[Generated dbt model]
+    GeneratedTransform --> GeneratedDBT
+    Existing[(Existing PostgreSQL tables)] --> GeneratedDBT
+    GeneratedDBT --> Output[(PostgreSQL table or view)]
     Source[Example orders API] --> Ingest
     Ingest --> Raw[(PostgreSQL: raw orders)]
     Ingest -->|optional trigger| Transform[Transformation DAG]
@@ -31,7 +36,7 @@ flowchart LR
     DBT --> Results[(PostgreSQL: restaurant totals)]
 ```
 
-The diagram describes the intended end-to-end flow. The trigger schedules a separate DAG; the ingestion DAG does not wait for that DAG to finish. If the source returns no records, the example pipeline skips the load and transformation trigger.
+The diagram shows both templates. An ingestion pipeline can trigger an existing transformation DAG after loading; it does not wait for that DAG to finish. If the source returns no records, the example ingestion pipeline skips the load and trigger. A transformation pipeline instead generates its own DAG and dbt model.
 
 The platform API and Airflow each have their own git-synced copy. They can briefly be on different commits while syncing. Creating a PR alone does not deploy a pipeline: the PR must be reviewed and merged into the branch that Airflow follows.
 
@@ -49,7 +54,13 @@ transformation:
   dag_id: daily_order_summary_dbt
 ```
 
-The platform chooses a transformation **DAG**, not a dbt model; the DAG owns its transformation logic. Eligible DAGs are tagged `transformation` in Airflow. The destination table and its constraints must already exist.
+For this ingestion template, the user optionally chooses an existing transformation **DAG**; the DAG owns its transformation logic. Eligible DAGs are tagged `transformation` in Airflow. The ingestion destination table and its constraints must already exist.
+
+## Transform existing data
+
+Choose **Transform existing data** in the creation form, select an Airflow PostgreSQL connection, provide a model name and SQL, and choose a write mode. Soft serve submits the generated pipeline YAML and dbt model together in one PR, without a separate preview step. After review and merge, git-sync delivers the files and Airflow generates a separate manual DAG for the transformation.
+
+The output schema is `analytics`. The supported modes are table rebuild, view, incremental append, and incremental upsert; upsert requires one or more unique-key columns. Users can write dbt expressions in the query. Incremental queries must select the rows to process, and dbt does not automatically enforce uniqueness of the key. SQL is not executed during submission. The PostgreSQL account must be able to read input relations and create or modify the output. See the [platform API README](services/pipeline-platform-api/README.md#transformation-pipelines) for the API contract and runtime behavior.
 
 ## Repository layout
 
@@ -101,7 +112,7 @@ uv run --locked python -c 'import json,yaml; print(json.dumps(yaml.safe_load(ope
     -H 'Content-Type: application/json' --data-binary @-
 ```
 
-Preview validates the definition's structure but does not create a PR or verify that connections are reachable. Catalog lookups, dbt listing, pipeline controls, and PR creation require their respective integrations to be configured.
+This preview is for the ingestion template: it validates the definition's structure but does not create a PR or verify connections. The transformation template submits directly for review. Catalog lookups, dbt listing, pipeline controls, and PR creation require their respective integrations to be configured.
 
 ### Run the UI
 
@@ -115,11 +126,15 @@ VITE_API_PROXY_TARGET=http://127.0.0.1:8002 npm run dev
 
 Open the URL printed by Vite. The local API can serve the pipeline catalog and YAML preview; Airflow-backed dropdowns and activity require Airflow credentials and network access. The dbt-model endpoint also expects dbt and the project at the paths configured for the API container. See the [UI README](services/pipeline-platform-ui/README.md) and [API README](services/pipeline-platform-api/README.md) for the Kubernetes lab setup.
 
+## Self-host your own copy
+
+To create an independent repository and configure it for your own GitHub App and local kind cluster, follow the [self-hosting setup guide](docs/SELF_HOSTING.md). Copy `soft-serve.example.toml` to `soft-serve.toml`, set your repository and branch, and run `python3 scripts/render_lab_config.py` before deploying. The renderer writes ignored manifests under `generated/`; it never defaults to the author's repository.
+
 ## Kubernetes lab
 
-The checked-in manifests are adapted to the author's kind lab and are not a one-command cluster bootstrap. The main namespaces are `airflow-lab`, `data-platform` for the results PostgreSQL instance, `platform-api`, `gitops-dev` for the example API, and `monitoring`.
+The checked-in manifests contain configuration placeholders and are not a one-command cluster bootstrap. The main namespaces are `airflow-lab`, `data-platform` for the results PostgreSQL instance, `platform-api`, `gitops-dev` for the example API, and `monitoring`.
 
-The platform API Deployment uses an API container and a git-sync sidecar with a shared volume. Its repository URL, image tag, namespace, and Airflow Service address are lab-specific; update them for another environment. Airflow's `values-lab.yaml` also references the repository and a locally built Airflow/dbt image.
+The generated platform API Deployment uses an API container and a git-sync sidecar with a shared volume. The renderer configures its repository, branch, and image together with Airflow's git-sync and image values. Namespace and Service addresses remain local-lab defaults; see the setup guide for their requirements.
 
 Secrets are created separately from Git:
 
@@ -128,12 +143,11 @@ Secrets are created separately from Git:
 | `postgres-credentials` | `data-platform` | Results PostgreSQL password |
 | `dbt-postgres-credentials` | `airflow-lab` | PostgreSQL password used by the dbt profile |
 | `airflow-platform-api-credentials` | `platform-api` | Airflow account used by the platform API |
-| `platform-control-credentials` | `platform-api` | Shared token for state-changing pipeline controls |
 | `github-platform-api-credentials` | `platform-api` | GitHub App installation token for PRs |
 
-The Airflow account needs permissions appropriate for the requested API operations. GitHub App installation tokens expire; this lab does not automatically renew them. Never commit tokens, private keys, or real credentials. Full configuration and endpoint details are in the [platform API README](services/pipeline-platform-api/README.md).
+Pipeline controls are available without an unlock token. The API has no user authentication or authorization, so keep this lab accessible only to trusted users. The Airflow account needs permissions appropriate for the requested API operations. GitHub App installation tokens expire; this lab does not automatically renew them. Never commit tokens, private keys, or real credentials. Full configuration and endpoint details are in the [platform API README](services/pipeline-platform-api/README.md).
 
-The Argo CD Application in this repository manages the **example API's Helm chart**. The CI workflow builds and pushes that API image on a push to `main` after its API and pipeline tests pass. Publishing an image does not by itself update the Helm image tag; a manifest change is still needed for Argo CD to deploy a new tag.
+The optional Argo CD Application manages the **example API's Helm chart**. The CI workflow builds and pushes that API image to the repository owner's GHCR namespace on a push to the default branch after its API and pipeline tests pass. Publishing an image does not by itself update the Helm image tag; a manifest change is still needed for Argo CD to deploy a new tag.
 
 ## Tests
 
@@ -162,5 +176,5 @@ GitHub Actions runs the Python suites and the UI test/build job. A separate manu
 - Ingestion supports HTTP API sources and PostgreSQL destinations; transformation pipelines run dbt against an Airflow PostgreSQL connection. JSON extraction supports the root array or one top-level key; the current scheduler accepts manual-only (`schedule: null`) pipelines.
 - The connection catalog lists supported connections visible through the Airflow metadata API. It does not discover every secrets backend connection or verify connection health.
 - Run, pause, stop, and delete controls are implemented for the lab. Pause does not stop active runs. Stop marks a run failed and requests task termination; external jobs, a separately triggered DAG, and completed writes may continue. Delete opens a PR and does not delete data or automatically stop runs.
-- Controls use a shared token and the API's Airflow account, not per-user authorization. The existing pipeline creation endpoint and read endpoints do not require that token. Keep the lab in a trusted environment; authentication, authorization, audit logging, and secure deployment need further work before wider use.
+- Controls use a shared token and the API's Airflow account, not per-user authorization. Pipeline creation, editing, and read endpoints do not require that token. Keep the lab in a trusted environment; authentication, authorization, audit logging, and secure deployment need further work before wider use.
 - The UI is served by Vite in local development. Cluster provisioning, monitoring installation, GitHub App token renewal, and a deployed frontend are not fully automated in this repository.

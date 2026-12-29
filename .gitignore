@@ -25,3 +25,7 @@ __pycache__/
 # dbt starter files
 /data-pipelines/dbt/order_analytics/models/example/
 /data-pipelines/dbt/order_analytics/**/.gitkeep
+
+# Per-installation deployment configuration and rendered manifests
+/soft-serve.toml
+/generated/

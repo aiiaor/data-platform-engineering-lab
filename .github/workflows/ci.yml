@@ -95,7 +95,7 @@ jobs:
 
   build-and-push-image:
     name: Publish example orders API image
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     needs: [unit-test, test-pipelines]
     runs-on: ubuntu-latest
     permissions:
@@ -123,7 +123,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
-          images: ghcr.io/aiiaor/pipeline-status-api
+          images: ghcr.io/${{ github.repository }}-pipeline-status-api
           tags: |
             type=sha,format=long
 

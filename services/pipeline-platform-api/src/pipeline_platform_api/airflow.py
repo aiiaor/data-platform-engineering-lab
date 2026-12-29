@@ -15,6 +15,10 @@ class AirflowControlConflict(Exception):
     """The requested action is not valid for the current Airflow state."""
 
 
+class AirflowRunNotFound(Exception):
+    """The requested DAG run could not be found in Airflow."""
+
+
 def _request_json(request: Request) -> dict:
     try:
         with urlopen(request, timeout=10) as response:
@@ -163,10 +167,15 @@ def set_pipeline_paused(dag_id: str, is_paused: bool) -> dict:
 def stop_pipeline_run(dag_id: str, run_id: str) -> dict:
     url, token = _authenticate()
     path = f"/api/v2/dags/{quote(dag_id, safe='')}/dagRuns/{quote(run_id, safe='')}"
-    run = _control_request(url, token, "GET", path)
-    if run.get("state") not in {"queued", "running"}:
-        raise AirflowControlConflict("Only queued or running executions can be stopped")
-    result = _control_request(url, token, "PATCH", path, {"state": "failed"})
+    try:
+        run = _control_request(url, token, "GET", path)
+        if run.get("state") not in {"queued", "running"}:
+            raise AirflowControlConflict("Only queued or running executions can be stopped")
+        result = _control_request(url, token, "PATCH", path, {"state": "failed"})
+    except AirflowCatalogError as exc:
+        if getattr(exc.__cause__, "code", None) == 404:
+            raise AirflowRunNotFound("Pipeline run not found in Airflow") from exc
+        raise
     if not isinstance(result.get("dag_run_id"), str):
         raise AirflowCatalogError("Invalid DAG run response from Airflow")
     return {"dag_run_id": result["dag_run_id"], "state": result.get("state")}

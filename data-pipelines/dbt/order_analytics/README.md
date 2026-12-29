@@ -16,3 +16,9 @@ kubectl exec -n airflow-lab airflow-worker-0 -c worker -- \
 ```
 
 The writable `/tmp` paths keep dbt artifacts out of the git-synced checkout. Running the model requires the PostgreSQL connection, `raw_orders` table, and password to be configured first.
+
+## Models created by Soft serve
+
+The transformation template creates a model under `models/platform/` and a corresponding pipeline YAML in one PR. Once merged and synced, Airflow generates a separate manual DAG that runs that model using the selected Airflow PostgreSQL connection. Its task creates a temporary dbt profile using the connection details; it does not use the checked-in profile above for that run.
+
+The output schema is `analytics`. The model may be materialized as a rebuilt table, a view, incremental append, or incremental upsert. Incremental queries must choose which rows to process, and upsert requires output columns that identify rows. The generated model and any dbt expressions in the user's query should be reviewed in the PR.

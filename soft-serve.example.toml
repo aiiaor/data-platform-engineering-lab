@@ -1,0 +1,13 @@
+# Copy to soft-serve.toml and replace the repository before rendering.
+# Do not put credentials in this file.
+[github]
+repository = "YOUR_GITHUB_USERNAME/YOUR_REPOSITORY"
+branch = "main"
+
+[images]
+# The defaults below are local kind images. Build and load them as in the setup guide.
+platform_api = "pipeline-platform-api:local"
+airflow_repository = "airflow-dbt"
+airflow_tag = "local"
+example_api_repository = "pipeline-status-api"
+example_api_tag = "local"

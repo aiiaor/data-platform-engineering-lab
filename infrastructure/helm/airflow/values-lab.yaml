@@ -4,13 +4,13 @@ dags:
   
   gitSync:
     enabled: true
-    repo: https://github.com/aiiaor/data-platform-engineering-lab.git
-    branch: main
-    ref: main
+    repo: "__GITHUB_URL__"
+    branch: "__GITHUB_BRANCH__"
+    ref: "__GITHUB_BRANCH__"
     subPath: data-pipelines/dags
   
-defaultAirflowRepository: airflow-dbt
-defaultAirflowTag: lab2
+defaultAirflowRepository: "__AIRFLOW_IMAGE_REPOSITORY__"
+defaultAirflowTag: "__AIRFLOW_IMAGE_TAG__"
 
 images:
   airflow:

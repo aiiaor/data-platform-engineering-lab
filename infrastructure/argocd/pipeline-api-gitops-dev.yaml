@@ -9,14 +9,19 @@ spec:
   project: default
 
   source:
-    repoURL: https://github.com/aiiaor/data-platform-engineering-lab.git
-    targetRevision: main
+    repoURL: "__GITHUB_URL__"
+    targetRevision: "__GITHUB_BRANCH__"
     path: infrastructure/helm/pipeline-status-api
     
     helm:
       releaseName: pipeline-api-gitops-dev
       valueFiles:
         - values-dev.yaml
+      parameters:
+        - name: image.repository
+          value: "__EXAMPLE_IMAGE_REPOSITORY__"
+        - name: image.tag
+          value: "__EXAMPLE_IMAGE_TAG__"
     
   destination:
     server: https://kubernetes.default.svc

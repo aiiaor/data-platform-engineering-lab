@@ -33,7 +33,7 @@ spec:
         - name: pipeline-platform-api
 
           # Docker image to run.
-          image: pipeline-platform-api:lab9
+          image: "__PLATFORM_API_IMAGE__"
 
           # When to download the image.
           imagePullPolicy: IfNotPresent
@@ -56,16 +56,10 @@ spec:
                   name: airflow-platform-api-credentials
                   key: password
                   optional: true
-            - name: PLATFORM_CONTROL_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: platform-control-credentials
-                  key: token
-                  optional: true
             - name: GITHUB_REPOSITORY
-              value: "aiiaor/data-platform-engineering-lab"
+              value: "__GITHUB_REPOSITORY__"
             - name: GITHUB_BASE_BRANCH
-              value: "main"
+              value: "__GITHUB_BRANCH__"
             - name: GITHUB_TOKEN
               valueFrom:
                 secretKeyRef:
@@ -85,8 +79,8 @@ spec:
         - name: git-sync
           image: registry.k8s.io/git-sync/git-sync:v4.4.0
           args:
-            - --repo=https://github.com/aiiaor/data-platform-engineering-lab.git
-            - --ref=main
+            - "__GIT_SYNC_REPO_ARG__"
+            - "__GIT_SYNC_REF_ARG__"
             - --root=/workspace/git
             - --link=repo
             - --period=30s
