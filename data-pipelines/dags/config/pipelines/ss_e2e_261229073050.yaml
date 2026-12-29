@@ -1,0 +1,11 @@
+pipeline:
+  name: ss_e2e_261229073050
+  type: dbt
+  schedule: null
+  description: Temporary end-to-end test; do not merge
+destination:
+  type: postgres
+  connection_id: postgres
+model:
+  name: ss_e2e_261229073050
+  write_mode: table
