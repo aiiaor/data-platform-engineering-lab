@@ -2,10 +2,12 @@ pipeline:
   name: ss_edit_dbt_261229094935
   type: dbt
   schedule: null
-  description: Temporary edit test
+  description: Temporary edit test — updated
 destination:
   type: postgres
   connection_id: postgres
 model:
   name: ss_edit_model_261229094935
-  write_mode: table
+  write_mode: upsert
+  unique_key:
+  - order_id
