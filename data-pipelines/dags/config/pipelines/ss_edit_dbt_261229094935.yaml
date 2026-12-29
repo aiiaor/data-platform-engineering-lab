@@ -1,0 +1,11 @@
+pipeline:
+  name: ss_edit_dbt_261229094935
+  type: dbt
+  schedule: null
+  description: Temporary edit test
+destination:
+  type: postgres
+  connection_id: postgres
+model:
+  name: ss_edit_model_261229094935
+  write_mode: table
