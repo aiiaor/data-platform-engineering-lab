@@ -13,3 +13,13 @@ export function buildPipelinePayload(form) {
     transformation: form.transformation ? { enabled: true, dag_id: form.dagId } : { enabled: false },
   }
 }
+
+export function buildTransformationPayload(form) {
+  const uniqueKeys = form.keys.split(',').map(key => key.trim()).filter(Boolean)
+  return {
+    pipeline: { name: form.name.trim(), type: 'dbt', schedule: null, ...(form.description.trim() ? { description: form.description.trim() } : {}) },
+    destination: { type: 'postgres', connection_id: form.destination },
+    model: { name: form.model.trim(), write_mode: form.mode, ...(form.mode === 'upsert' ? { unique_key: uniqueKeys } : {}) },
+    sql: form.sql,
+  }
+}

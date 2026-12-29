@@ -109,6 +109,122 @@ class GitHubClient:
             pr = self.request("POST", "/pulls", {"title": f"Add pipeline {pipeline_id}", "head": branch, "base": self.base, "body": "Pipeline configuration submitted for review."})
         return {"pipeline_id": pipeline_id, "status": "awaiting_review", "pull_request_url": pr["html_url"], "pull_request_number": pr["number"]}
 
+    def submit_transformation(self, pipeline_id, yaml_text, model_name, model_sql):
+        """Create one commit containing both files, or reuse an identical open submission."""
+        paths = {
+            f"data-pipelines/dags/config/pipelines/{pipeline_id}.yaml": yaml_text,
+            f"data-pipelines/dbt/order_analytics/models/platform/{model_name}.sql": model_sql,
+        }
+        ref = quote(self.base, safe="")
+        branch = f"platform/pipeline-{pipeline_id}"
+        branch_ref = quote(branch, safe="")
+        base = self.request("GET", f"/git/ref/heads/{ref}")["object"]["sha"]
+        for path in paths:
+            if self.request("GET", f"/contents/{quote(path, safe='/')}?ref={base}", allow_missing=True) is not None:
+                raise PipelineConflict("A pipeline or model with this name already exists on the base branch")
+        base_commit = self.request("GET", f"/git/commits/{base}")
+        tree = self.request("GET", f"/git/trees/{base_commit['tree']['sha']}?recursive=1")
+        if tree.get("truncated") or not isinstance(tree.get("tree"), list):
+            raise GitHubError("Unable to verify existing dbt models")
+        model_dir = "data-pipelines/dbt/order_analytics/models/"
+        if any(entry.get("type") == "blob" and entry.get("path", "").startswith(model_dir)
+               and entry["path"].rsplit("/", 1)[-1] == f"{model_name}.sql" for entry in tree["tree"]):
+            raise PipelineConflict("A dbt model with this name already exists on the base branch")
+        info = self.request("GET", f"/git/ref/heads/{branch_ref}", allow_missing=True)
+        if info is None:
+            self.request("POST", "/git/refs", {"ref": f"refs/heads/{branch}", "sha": base}, allow_conflict=True)
+            info = self.request("GET", f"/git/ref/heads/{branch_ref}")
+        head = info["object"]["sha"]
+        comparison = self.request("GET", f"/compare/{base}...{head}")
+        diff = comparison.get("files")
+        if not isinstance(diff, list):
+            raise GitHubError("Unable to verify the pipeline branch")
+        expected = {(path, "added") for path in paths}
+        actual = {(entry.get("filename"), entry.get("status")) for entry in diff if isinstance(entry, dict)}
+        if diff:
+            if len(diff) != len(paths) or actual != expected:
+                raise PipelineConflict("The pipeline branch contains unexpected changes")
+            for path, content in paths.items():
+                item = self.request("GET", f"/contents/{quote(path, safe='/')}?ref={head}")
+                try:
+                    existing = base64.b64decode(item["content"]).decode("utf-8")
+                except (KeyError, TypeError, ValueError, UnicodeError) as exc:
+                    raise GitHubError("Unable to read the existing pipeline branch") from exc
+                if existing != content:
+                    raise PipelineConflict("An open submission with this ID has different configuration")
+        else:
+            if head != base:
+                if comparison.get("status") != "behind" or comparison.get("ahead_by") != 0:
+                    raise PipelineConflict("The pipeline branch contains unexpected changes")
+                self.request("PATCH", f"/git/refs/heads/{branch_ref}", {"sha": base, "force": False})
+            new_tree = self.request("POST", "/git/trees", {"base_tree": base_commit["tree"]["sha"], "tree": [
+                {"path": path, "mode": "100644", "type": "blob", "content": content}
+                for path, content in paths.items()
+            ]})
+            new_commit = self.request("POST", "/git/commits", {"message": f"Add transformation pipeline {pipeline_id}", "tree": new_tree["sha"], "parents": [base]})
+            self.request("PATCH", f"/git/refs/heads/{branch_ref}", {"sha": new_commit["sha"], "force": False})
+        # Verify the branch before creating or reusing a PR.
+        final = self.request("GET", f"/compare/{ref}...{branch_ref}").get("files")
+        if not isinstance(final, list) or len(final) != len(paths) or {(x.get("filename"), x.get("status")) for x in final if isinstance(x, dict)} != expected:
+            raise PipelineConflict("The pipeline branch contains unexpected changes")
+        query = urlencode({"state": "open", "head": f"{self.owner}:{branch}", "base": self.base})
+        pulls = self.request("GET", f"/pulls?{query}")
+        pr = pulls[0] if pulls else self.request("POST", "/pulls", {"title": f"Add transformation pipeline {pipeline_id}", "head": branch, "base": self.base, "body": "Transformation pipeline and dbt model submitted for review."})
+        return {"pipeline_id": pipeline_id, "status": "awaiting_review", "pull_request_url": pr["html_url"], "pull_request_number": pr["number"]}
+
+    def submit_transformation_deletion(self, pipeline_id, filename, expected_yaml, model_name, expected_model):
+        """Propose removing the definition and its model in one commit."""
+        if not filename.endswith(".yaml") or "/" in filename or "\\" in filename:
+            raise PipelineConflict("Invalid pipeline definition path")
+        paths = {f"data-pipelines/dags/config/pipelines/{filename}": expected_yaml,
+                 f"data-pipelines/dbt/order_analytics/models/platform/{model_name}.sql": expected_model}
+        ref = quote(self.base, safe="")
+        branch = f"platform/delete-{pipeline_id}"
+        branch_ref = quote(branch, safe="")
+        base = self.request("GET", f"/git/ref/heads/{ref}")["object"]["sha"]
+        for path, expected in paths.items():
+            item = self.request("GET", f"/contents/{quote(path, safe='/')}?ref={base}", allow_missing=True)
+            if item is None:
+                raise PipelineConflict("The pipeline definition or model no longer exists on the base branch")
+            try:
+                content = base64.b64decode(item["content"]).decode("utf-8")
+            except (KeyError, TypeError, ValueError, UnicodeError) as exc:
+                raise GitHubError("Unable to read the pipeline files from GitHub") from exc
+            if content != expected:
+                raise PipelineConflict("The pipeline definition or model changed on GitHub; refresh before deleting")
+        info = self.request("GET", f"/git/ref/heads/{branch_ref}", allow_missing=True)
+        if info is None:
+            self.request("POST", "/git/refs", {"ref": f"refs/heads/{branch}", "sha": base}, allow_conflict=True)
+            info = self.request("GET", f"/git/ref/heads/{branch_ref}")
+        head = info["object"]["sha"]
+        comparison = self.request("GET", f"/compare/{base}...{head}")
+        diff = comparison.get("files")
+        if not isinstance(diff, list):
+            raise GitHubError("Unable to verify the deletion branch")
+        expected_diff = {(path, "removed") for path in paths}
+        actual = {(item.get("filename"), item.get("status")) for item in diff if isinstance(item, dict)}
+        if diff:
+            if len(diff) != len(paths) or actual != expected_diff:
+                raise PipelineConflict("The deletion branch contains unexpected changes")
+        else:
+            if head != base:
+                if comparison.get("status") != "behind" or comparison.get("ahead_by") != 0:
+                    raise PipelineConflict("The deletion branch contains unexpected changes")
+                self.request("PATCH", f"/git/refs/heads/{branch_ref}", {"sha": base, "force": False})
+            commit = self.request("GET", f"/git/commits/{base}")
+            tree = self.request("POST", "/git/trees", {"base_tree": commit["tree"]["sha"], "tree": [
+                {"path": path, "mode": "100644", "type": "blob", "sha": None} for path in paths
+            ]})
+            new_commit = self.request("POST", "/git/commits", {"message": f"Remove transformation pipeline {pipeline_id}", "tree": tree["sha"], "parents": [base]})
+            self.request("PATCH", f"/git/refs/heads/{branch_ref}", {"sha": new_commit["sha"], "force": False})
+        diff = self.request("GET", f"/compare/{ref}...{branch_ref}").get("files")
+        if not isinstance(diff, list) or len(diff) != len(paths) or {(x.get("filename"), x.get("status")) for x in diff if isinstance(x, dict)} != expected_diff:
+            raise PipelineConflict("The deletion branch contains unexpected changes")
+        query = urlencode({"state": "open", "head": f"{self.owner}:{branch}", "base": self.base})
+        pulls = self.request("GET", f"/pulls?{query}")
+        pr = pulls[0] if pulls else self.request("POST", "/pulls", {"title": f"Remove transformation pipeline {pipeline_id}", "head": branch, "base": self.base, "body": "Remove this pipeline and dbt model after review. Check downstream dependencies before merging."})
+        return {"pipeline_id": pipeline_id, "status": "awaiting_review", "pull_request_url": pr["html_url"], "pull_request_number": pr["number"]}
+
     def submit_deletion(self, pipeline_id, filename, expected_content):
         """Open or reuse a PR that only removes the currently synced definition."""
         if not filename.endswith(".yaml") or "/" in filename or "\\" in filename:

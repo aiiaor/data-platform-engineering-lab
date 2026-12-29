@@ -20,3 +20,12 @@ test('upsert pipeline includes composite keys, records field, and transformation
   assert.equal(result.destination.updated_at_column, 'loaded_at')
   assert.deepEqual(result.transformation, { enabled: true, dag_id: 'daily_order_summary_dbt' })
 })
+
+test('transformation form keeps SQL and creates upsert keys', async () => {
+  const { buildTransformationPayload } = await import('./pipelineForm.js')
+  const result = buildTransformationPayload({ name: ' sales ', description: ' Daily ', destination: 'warehouse', model: ' sales_summary ', mode: 'upsert', keys: ' order_id, restaurant ', sql: "select * from {{ ref('orders') }}" })
+  assert.deepEqual(result.model.unique_key, ['order_id', 'restaurant'])
+  assert.equal(result.pipeline.type, 'dbt')
+  assert.equal(result.destination.connection_id, 'warehouse')
+  assert.equal(result.sql, "select * from {{ ref('orders') }}")
+})

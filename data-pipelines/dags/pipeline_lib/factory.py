@@ -10,6 +10,18 @@ logger = logging.getLogger(__name__)
 
 
 def create_pipeline(config):
+    if config["pipeline"].get("type") == "dbt":
+        from pipeline_lib.transformations.dbt import run_dbt_for_connection
+
+        @dag(dag_id=config["pipeline"]["name"], schedule=None, catchup=False,
+             description=config["pipeline"].get("description", ""), tags=["transformation"])
+        def transformation_pipeline():
+            task(task_id="run_dbt_model")(run_dbt_for_connection)(
+                config["model"]["name"], config["destination"]["connection_id"]
+            )
+
+        return transformation_pipeline()
+
     @dag(dag_id=config["pipeline"]["name"], schedule=config["pipeline"]["schedule"], catchup=False)
     def pipeline():
         extract_records = task(task_id="extract_records")(source_connector.extract_orders)

@@ -78,3 +78,11 @@ The run, pause, stop and deletion-request endpoints require `Authorization: Bear
 - `POST /api/v1/pipelines/{pipeline_id}/deletion-requests` opens or reuses a GitHub PR removing only the matching YAML. The pipeline is not removed until review, merge and git-sync. This does not stop active runs or delete data. The configured GitHub token needs contents and pull request write access.
 
 Airflow's configured service account needs permission to trigger DAG runs, change paused state and modify runs. The UI keeps the control token only in memory for the current tab; refreshing requires unlocking again.
+
+### Transformation pipelines
+
+`POST /api/v1/transformation-pipelines` accepts a `pipeline` (`name`, `type: dbt`, `schedule: null`, optional `description`), a PostgreSQL `destination` (`type`, `connection_id`), a `model` (`name`, `write_mode`, optional `unique_key` for upsert), and `sql`. Write modes are `table`, `view`, `append`, and `upsert`. It validates the destination against Airflow and creates one PR containing a pipeline YAML and a dbt model. Merge and git-sync are required before Airflow discovers the generated DAG.
+
+On execution, the worker reads the selected Airflow PostgreSQL connection and writes an ephemeral dbt profile in a private temporary directory. The connection must provide host, database (Airflow's schema field), and login; the runtime uses the `analytics` target schema. Selected common PostgreSQL SSL options are passed through. The dbt account must have access to all input relations and to create the output. Generated dbt models can use Jinja/dbt expressions; reviewers must review the model before merging. Validation does not execute the SQL or guarantee the write behavior, and dbt configuration in the submitted SQL may override generated settings.
+
+The API opens deletion PRs removing both the YAML and model. Review downstream dependencies before merging; deleting the pipeline does not delete the database table or stop runs.

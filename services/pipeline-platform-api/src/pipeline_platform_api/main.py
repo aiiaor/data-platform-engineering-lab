@@ -1,14 +1,15 @@
 import re
+from pathlib import Path
 from typing import Any
 
 import yaml
 from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, StrictBool
 
-from pipeline_lib.config import validate_pipeline_config
+from pipeline_lib.config import validate_pipeline_config, validate_dbt_pipeline_config
 from pipeline_platform_api.airflow import AirflowCatalogError, AirflowControlConflict, get_pipeline_activity, list_connections, list_transformation_dags, set_pipeline_paused, stop_pipeline_run, trigger_pipeline
 from pipeline_platform_api.control_auth import require_control_token
-from pipeline_platform_api.dbt import DbtListingError, list_dbt_models
+from pipeline_platform_api.dbt import DBT_PROJECT, DbtListingError, list_dbt_models
 from pipeline_platform_api.github import GitHubClient, GitHubConfigurationError, GitHubError, PipelineConflict
 from pipeline_platform_api.pipelines import PipelineCatalogError, list_pipelines, pipeline_source
 
@@ -132,7 +133,15 @@ def stop_run(pipeline_id: str, run_id: str) -> dict:
 @app.post("/api/v1/pipelines/{pipeline_id}/deletion-requests", status_code=202, dependencies=[Depends(require_control_token)])
 def request_pipeline_deletion(pipeline_id: str) -> dict:
     filename, content = _pipeline_source_or_404(pipeline_id)
+    definition = yaml.safe_load(content)
     try:
+        if isinstance(definition, dict) and isinstance(definition.get("pipeline"), dict) and definition["pipeline"].get("type") == "dbt":
+            model_name = definition["model"]["name"]
+            try:
+                model_sql = (Path(DBT_PROJECT) / "models" / "platform" / f"{model_name}.sql").read_text(encoding="utf-8")
+            except OSError as exc:
+                raise HTTPException(status_code=503, detail="Unable to read the synced dbt model") from exc
+            return GitHubClient().submit_transformation_deletion(pipeline_id, filename, content, model_name, model_sql)
         return GitHubClient().submit_deletion(pipeline_id, filename, content)
     except GitHubConfigurationError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -187,6 +196,40 @@ def create_pipeline(config: dict[str, Any]) -> dict[str, Any]:
             )
     try:
         return GitHubClient().submit(config["pipeline"]["name"], preview.yaml)
+    except GitHubConfigurationError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except PipelineConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except GitHubError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/transformation-pipelines", status_code=201)
+def create_transformation_pipeline(payload: dict[str, Any]) -> dict[str, Any]:
+    if set(payload) != {"pipeline", "destination", "model", "sql"}:
+        raise HTTPException(status_code=422, detail="Expected pipeline, destination, model and sql")
+    sql = payload["sql"]
+    if not isinstance(sql, str) or not sql.strip() or len(sql) > 100_000:
+        raise HTTPException(status_code=422, detail="SQL must be a non-empty string of at most 100,000 characters")
+    config = {key: payload[key] for key in ("pipeline", "destination", "model")}
+    try:
+        validate_dbt_pipeline_config(config)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if config["pipeline"]["name"] in {item["pipeline"]["name"] for item in get_pipelines()["pipelines"]}:
+        raise HTTPException(status_code=409, detail="A pipeline with this name already exists")
+    destination_id = config["destination"]["connection_id"]
+    if destination_id not in {item["connection_id"] for item in get_destinations()["destinations"]}:
+        raise HTTPException(status_code=422, detail="PostgreSQL destination connection was not found")
+    model = config["model"]
+    mode = model["write_mode"]
+    settings = {"table": "materialized='table'", "view": "materialized='view'",
+                "append": "materialized='incremental', incremental_strategy='append'",
+                "upsert": "materialized='incremental', incremental_strategy='delete+insert', unique_key=" + repr(model.get("unique_key", []))}
+    model_sql = "{{ config(" + settings[mode] + ") }}\n\n" + sql.rstrip() + "\n"
+    yaml_text = yaml.safe_dump(config, sort_keys=False, allow_unicode=True)
+    try:
+        return GitHubClient().submit_transformation(config["pipeline"]["name"], yaml_text, model["name"], model_sql)
     except GitHubConfigurationError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except PipelineConflict as exc:

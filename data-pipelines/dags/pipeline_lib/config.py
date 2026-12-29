@@ -32,6 +32,9 @@ def validate_pipeline_config(config: object) -> dict:
     if not isinstance(config, dict):
         raise ValueError("Pipeline configuration must be a YAML mapping")
 
+    if isinstance(config.get("pipeline"), dict) and config["pipeline"].get("type") == "dbt":
+        return validate_dbt_pipeline_config(config)
+
     _reject_unknown(config, {"pipeline", "source", "destination", "transformation"}, "config")
     pipeline = config.get("pipeline")
     if not isinstance(pipeline, dict):
@@ -132,4 +135,45 @@ def validate_pipeline_config(config: object) -> dict:
             raise ValueError("'transformation.dag_id' must be a valid Airflow DAG ID")
         if dag_id == pipeline["name"]:
             raise ValueError("'transformation.dag_id' cannot be the pipeline's own DAG ID")
+    return config
+
+
+def validate_dbt_pipeline_config(config: object) -> dict:
+    if not isinstance(config, dict):
+        raise ValueError("Pipeline configuration must be a YAML mapping")
+    _reject_unknown(config, {"pipeline", "destination", "model"}, "config")
+    pipeline = config.get("pipeline")
+    if not isinstance(pipeline, dict):
+        raise ValueError("'pipeline' must be a YAML mapping")
+    _reject_unknown(pipeline, {"name", "type", "schedule", "description"}, "pipeline")
+    name = _non_empty_string(pipeline, "name", "pipeline")
+    if len(name) > 250 or not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+        raise ValueError("'pipeline.name' must be a valid Airflow DAG ID")
+    if pipeline.get("type") != "dbt" or "schedule" not in pipeline or pipeline["schedule"] is not None:
+        raise ValueError("'pipeline' must have type dbt and schedule: null")
+    if "description" in pipeline and (not isinstance(pipeline["description"], str) or len(pipeline["description"]) > 500):
+        raise ValueError("'pipeline.description' must be a string of at most 500 characters")
+    destination = config.get("destination")
+    if not isinstance(destination, dict):
+        raise ValueError("'destination' must be a YAML mapping")
+    _reject_unknown(destination, {"type", "connection_id"}, "destination")
+    if destination.get("type") != "postgres":
+        raise ValueError("'destination.type' must be postgres")
+    _non_empty_string(destination, "connection_id", "destination")
+    model = config.get("model")
+    if not isinstance(model, dict):
+        raise ValueError("'model' must be a YAML mapping")
+    _reject_unknown(model, {"name", "write_mode", "unique_key"}, "model")
+    model_name = _non_empty_string(model, "name", "model")
+    if len(model_name) > 63 or not re.fullmatch(r"[a-z_][a-z0-9_]*", model_name):
+        raise ValueError("'model.name' must be a lowercase SQL identifier of at most 63 characters")
+    mode = model.get("write_mode")
+    if not isinstance(mode, str) or mode not in {"table", "view", "append", "upsert"}:
+        raise ValueError("'model.write_mode' must be table, view, append, or upsert")
+    keys = model.get("unique_key")
+    if mode == "upsert":
+        if not isinstance(keys, list) or not keys or any(not isinstance(k, str) or len(k) > 63 or not re.fullmatch(r"[a-z_][a-z0-9_]*", k) for k in keys) or len(set(keys)) != len(keys):
+            raise ValueError("'model.unique_key' must contain distinct lowercase output column names")
+    elif keys is not None:
+        raise ValueError("'model.unique_key' is only used for upsert")
     return config

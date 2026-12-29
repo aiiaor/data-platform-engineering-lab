@@ -6,7 +6,7 @@ The project brings together infrastructure, orchestration, data transformation, 
 
 ## What it demonstrates
 
-- **Self-service pipeline definitions:** a React UI and FastAPI service validate a pipeline configuration and create a PR for review.
+- **Self-service pipeline definitions:** a React UI and FastAPI service create reviewable PRs for API ingestion or dbt transformations of existing PostgreSQL tables.
 - **Git-driven orchestration:** Airflow's git-sync pulls merged YAML definitions; a DAG factory parses them into ingestion DAGs.
 - **Data movement and transformation:** an example API provides orders, an Airflow pipeline writes them to PostgreSQL, and an optional separate DAG runs a dbt model.
 - **Platform operations:** Docker, Kubernetes, Helm, Terraform, Argo CD, and GitHub Actions are used across the lab.
@@ -159,7 +159,7 @@ GitHub Actions runs the Python suites and the UI test/build job. A separate manu
 
 ## Current boundaries
 
-- Only HTTP API sources and PostgreSQL destinations are implemented. JSON extraction supports the root array or one top-level key; the current scheduler accepts manual-only (`schedule: null`) pipelines.
+- Ingestion supports HTTP API sources and PostgreSQL destinations; transformation pipelines run dbt against an Airflow PostgreSQL connection. JSON extraction supports the root array or one top-level key; the current scheduler accepts manual-only (`schedule: null`) pipelines.
 - The connection catalog lists supported connections visible through the Airflow metadata API. It does not discover every secrets backend connection or verify connection health.
 - Run, pause, stop, and delete controls are implemented for the lab. Pause does not stop active runs. Stop marks a run failed and requests task termination; external jobs, a separately triggered DAG, and completed writes may continue. Delete opens a PR and does not delete data or automatically stop runs.
 - Controls use a shared token and the API's Airflow account, not per-user authorization. The existing pipeline creation endpoint and read endpoints do not require that token. Keep the lab in a trusted environment; authentication, authorization, audit logging, and secure deployment need further work before wider use.
