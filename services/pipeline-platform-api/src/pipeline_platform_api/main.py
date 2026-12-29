@@ -63,6 +63,42 @@ def get_transformations() -> dict[str, list[dict[str, str]]]:
         raise HTTPException(status_code=503, detail="Unable to load transformation DAGs") from exc
 
 
+def _transformation_or_404(dag_id: str) -> None:
+    if dag_id not in {dag["dag_id"] for dag in get_transformations()["transformations"]}:
+        raise HTTPException(status_code=404, detail="Transformation DAG not found")
+
+
+@app.get("/api/v1/transformations/{dag_id}/activity")
+def transformation_activity(dag_id: str) -> dict:
+    _transformation_or_404(dag_id)
+    try:
+        return get_pipeline_activity(dag_id)
+    except AirflowCatalogError as exc:
+        raise HTTPException(status_code=503, detail="Unable to load transformation activity") from exc
+
+
+@app.post("/api/v1/transformations/{dag_id}/runs", status_code=202)
+def run_transformation(dag_id: str) -> dict:
+    _transformation_or_404(dag_id)
+    try:
+        return trigger_pipeline(dag_id)
+    except AirflowControlConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except AirflowCatalogError as exc:
+        raise HTTPException(status_code=503, detail="Could not confirm whether the run started. Check run history before trying again.") from exc
+
+
+@app.patch("/api/v1/transformations/{dag_id}/pause")
+def pause_transformation(dag_id: str, request: PauseRequest) -> dict:
+    _transformation_or_404(dag_id)
+    try:
+        return set_pipeline_paused(dag_id, request.is_paused)
+    except AirflowControlConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except AirflowCatalogError as exc:
+        raise HTTPException(status_code=503, detail="Could not confirm the pipeline status. Refresh before trying again.") from exc
+
+
 @app.get("/api/v1/pipelines")
 def get_pipelines() -> dict[str, list[dict]]:
     try:
