@@ -4,7 +4,7 @@ pipeline:
 source:
   type: api
   connection_id: orders_api
-  endpoint: /orders
+  endpoint: /orders?test_edit=1
   records_path:
   - orders
 destination:
@@ -23,5 +23,4 @@ destination:
     source_field: amount
   updated_at_column: loaded_at
 transformation:
-  enabled: true
-  dag_id: daily_order_summary_dbt
+  enabled: false
