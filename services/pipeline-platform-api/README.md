@@ -1,4 +1,4 @@
-# Pipeline Platform API
+# Soft serve API
 
 This service validates pipeline definitions, previews YAML, lists available dbt models and Airflow connections, and opens pull requests for review. It does not create DAGs or authorize platform users.
 

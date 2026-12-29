@@ -1,0 +1,24 @@
+# Only the platform API files and shared validator are needed by the root build.
+**
+!services/
+!services/pipeline-platform-api/
+!services/pipeline-platform-api/Dockerfile
+!services/pipeline-platform-api/pyproject.toml
+!services/pipeline-platform-api/uv.lock
+!services/pipeline-platform-api/src/
+!services/pipeline-platform-api/src/**
+!data-pipelines/
+!data-pipelines/dags/
+!data-pipelines/dags/pipeline_lib/
+!data-pipelines/dags/pipeline_lib/**
+
+# Exclude local Python artifacts even within included folders.
+**/__pycache__/
+**/*.pyc
+**/.venv/
+**/.git/
+**/node_modules/
+**/.env
+**/.env.*
+**/*.pem
+**/*.key

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { api } from './api'
 import { Icon } from './icons'
 import { buildPipelinePayload, initialForm } from './pipelineForm'
@@ -44,7 +44,7 @@ function Shell({ route, children }) {
   const active = route.startsWith('#pipeline/') || route === '#create' ? '#pipelines' : route
   return <div className="shell">
     <aside className="sidebar">
-      <a href="#overview" className="brand"><span className="brand-mark"><Icon name="flow" size={21}/></span><span>flowwork<span className="brand-dot">.</span></span></a>
+      <a href="#overview" className="brand"><span className="brand-mark"><Icon name="flow" size={21}/></span><span>Soft serve</span></a>
       <div className="workspace-label">WORKSPACE</div>
       <nav aria-label="Main navigation">{NAV.map(item => <a key={item.hash} href={item.hash} className={`nav-link ${active === item.hash ? 'active' : ''}`} aria-current={active === item.hash ? 'page' : undefined}><Icon name={item.icon}/><span>{item.label}</span></a>)}</nav>
       <div className="sidebar-footer"><span className="environment-dot"/><div><strong>Data platform</strong><small>Workspace</small></div></div><button className="control-access" onClick={controls.token ? controls.lock : controls.unlock}>{controls.token ? 'Lock controls' : 'Unlock controls'}</button>
@@ -191,22 +191,27 @@ function FormSection({ number, title, description, children }) {
 
 function CreatePipeline({ sources, destinations, transformations }) {
   const [form, setForm] = useState(initialForm)
+  const draftVersion = useRef(0)
   const [preview, setPreview] = useState(null)
   const [feedback, setFeedback] = useState(null)
   const [busy, setBusy] = useState('')
-  const update = values => { setForm(old => ({ ...old, ...values })); setPreview(null); setFeedback(null) }
+  const update = values => { draftVersion.current += 1; setForm(old => ({ ...old, ...values })); setPreview(null); setFeedback(null) }
   const fieldChange = (index, key, value) => { const columns = form.columns.map((column, i) => i === index ? { ...column, [key]: value } : column); const oldName = form.columns[index].destination; const uniqueKeys = key === 'destination' ? form.uniqueKeys.filter(item => item !== oldName) : form.uniqueKeys; update({ columns, uniqueKeys }) }
   const previewForm = async event => {
     event.preventDefault()
     if (form.writeMode === 'upsert' && !form.uniqueKeys.length) { setFeedback({ type: 'error', message: 'Select at least one unique key for upsert.' }); return }
+    const version = draftVersion.current
+    const payload = buildPipelinePayload(form)
     setBusy('preview'); setFeedback(null); setPreview(null)
-    try { const result = await api('/pipelines/preview', { method: 'POST', body: JSON.stringify(buildPipelinePayload(form)) }); setPreview(result.yaml) }
-    catch (error) { setFeedback({ type: 'error', message: error.message }) }
+    try { const result = await api('/pipelines/preview', { method: 'POST', body: JSON.stringify(payload) }); if (draftVersion.current === version) setPreview({ yaml: result.yaml, payload }); else setFeedback({ type: 'error', message: 'The form changed while the preview was loading. Preview it again.' }) }
+    catch (error) { if (draftVersion.current === version) setFeedback({ type: 'error', message: error.message }) }
     finally { setBusy('') }
   }
   const submit = async () => {
+    if (!preview) return
+    const submitted = preview.payload
     setBusy('submit'); setFeedback(null)
-    try { const result = await api('/pipelines', { method: 'POST', body: JSON.stringify(buildPipelinePayload(form)) }); setFeedback({ type: 'success', message: 'Your pipeline is awaiting review.', url: result.pull_request_url }); }
+    try { const result = await api('/pipelines', { method: 'POST', body: JSON.stringify(submitted) }); setFeedback({ type: 'success', message: `Pipeline ${submitted.pipeline.name} is awaiting review.`, url: result.pull_request_url }); }
     catch (error) { setFeedback({ type: 'error', message: error.message }) }
     finally { setBusy('') }
   }
@@ -221,7 +226,7 @@ function CreatePipeline({ sources, destinations, transformations }) {
       </FormSection>
       <FormSection number="04" title="Transformation" description="Optionally trigger an Airflow DAG after loading."><label className="toggle-label"><input type="checkbox" checked={form.transformation} onChange={e => update({ transformation: e.target.checked, dagId: '' })}/><span>Trigger a transformation DAG</span></label>{form.transformation && <div className="form-grid two"><Field label="DAG to trigger" required><select required value={form.dagId} onChange={e => update({ dagId: e.target.value })}><option value="">{transformations.loading ? 'Loading DAGs…' : 'Select a transformation DAG'}</option>{(transformations.data?.transformations || []).map(x => <option key={x.dag_id} value={x.dag_id}>{x.dag_id}</option>)}</select></Field></div>}{form.transformation && transformations.error && <Notice tone="error">Couldn’t load transformation DAGs. <button type="button" className="inline-button" onClick={transformations.retry}>Retry</button></Notice>}</FormSection>
       {feedback && <Notice tone={feedback.type === 'error' ? 'error' : 'success'}>{feedback.message} {safeUrl && <a href={safeUrl} target="_blank" rel="noreferrer">View pull request ↗</a>}</Notice>}
-      {preview && <section className="panel preview-panel"><div className="preview-heading"><div><span className="section-kicker">READY TO REVIEW</span><h2>Configuration preview</h2></div><span className="tag teal"><Icon name="check" size={14}/> Valid format</span></div><p>Review the generated configuration before submitting.</p><pre><code>{preview}</code></pre><small>Connection and DAG availability are checked on submission.</small></section>}
+      {preview && <section className="panel preview-panel"><div className="preview-heading"><div><span className="section-kicker">READY TO REVIEW</span><h2>Configuration preview</h2></div><span className="tag teal"><Icon name="check" size={14}/> Valid format</span></div><p>Review the generated configuration before submitting.</p><pre><code>{preview.yaml}</code></pre><small>Connection and DAG availability are checked on submission.</small></section>}
       <div className="form-actions"><a href="#pipelines" className="button secondary">Cancel</a><button className="button secondary" type="submit" disabled={!!busy}>{busy === 'preview' ? 'Preparing…' : 'Preview configuration'}</button><button className="button primary" type="button" onClick={submit} disabled={!preview || !!busy || feedback?.type === 'success'}>{busy === 'submit' ? 'Submitting…' : 'Create pull request'} <Icon name="arrow" size={16}/></button></div>
     </form><aside className="summary panel"><span className="section-kicker">PIPELINE OVERVIEW</span><h2>Your data flow</h2><p>A quick look at the path your data will take.</p><div className="flow-summary"><SummaryStep icon="cloud" label="SOURCE" value={form.source || 'Choose a source'} detail={form.endpoint || 'API endpoint'}/><div className="flow-line"/><SummaryStep icon="database" label="DESTINATION" value={form.destination || 'Choose a destination'} detail={form.table || 'Target table'}/>{form.transformation && <><div className="flow-line"/><SummaryStep icon="layers" label="TRANSFORMATION DAG" value={form.dagId || 'Choose a DAG'} detail="Runs after loading"/></>}</div><div className="summary-note"><Icon name="file" size={18}/><span>A pull request will be created for review.</span></div></aside></div>
   </>

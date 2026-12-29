@@ -12,7 +12,7 @@ from pipeline_platform_api.dbt import DbtListingError, list_dbt_models
 from pipeline_platform_api.github import GitHubClient, GitHubConfigurationError, GitHubError, PipelineConflict
 from pipeline_platform_api.pipelines import PipelineCatalogError, list_pipelines, pipeline_source
 
-app = FastAPI(title="Pipeline Platform API", version="0.1.0")
+app = FastAPI(title="Soft serve API", version="0.1.0")
 
 
 class PreviewResponse(BaseModel):

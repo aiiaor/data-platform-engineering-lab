@@ -60,10 +60,12 @@ class GitHubClient:
         pulls_query = urlencode({"state": "open", "head": f"{self.owner}:{branch}", "base": self.base})
         pulls = self.request("GET", f"/pulls?{pulls_query}")
         branch_ref = quote(branch, safe="")
+        base_info = self.request("GET", f"/git/ref/heads/{ref}")
+        base_sha = base_info["object"]["sha"]
         branch_info = self.request("GET", f"/git/ref/heads/{branch_ref}", allow_missing=True)
         if branch_info is None:
-            base_info = self.request("GET", f"/git/ref/heads/{ref}")
-            self.request("POST", "/git/refs", {"ref": f"refs/heads/{branch}", "sha": base_info["object"]["sha"]}, allow_conflict=True)
+            self.request("POST", "/git/refs", {"ref": f"refs/heads/{branch}", "sha": base_sha}, allow_conflict=True)
+            branch_info = self.request("GET", f"/git/ref/heads/{branch_ref}")
 
         branch_file = self.request("GET", f"/contents/{encoded_path}?ref={branch_ref}", allow_missing=True)
         if branch_file is not None:
@@ -76,8 +78,30 @@ class GitHubClient:
         elif pulls:
             raise PipelineConflict("The existing pull request does not contain this configuration")
         else:
+            branch_sha = branch_info["object"]["sha"]
+            comparison = self.request("GET", f"/compare/{base_sha}...{branch_sha}")
+            diff = comparison.get("files")
+            if not isinstance(diff, list):
+                raise GitHubError("Unable to verify the pipeline branch")
+            if diff:
+                raise PipelineConflict("The pipeline branch contains unexpected changes")
+            if branch_sha != base_sha:
+                # Only fast-forward a branch with no commits of its own. A non-forced
+                # update fails if the branch moves to an unrelated commit meanwhile.
+                if comparison.get("status") != "behind" or comparison.get("ahead_by") != 0:
+                    raise PipelineConflict("The pipeline branch contains unexpected changes")
+                self.request("PATCH", f"/git/refs/heads/{branch_ref}", {"sha": base_sha, "force": False})
+                current = self.request("GET", f"/git/ref/heads/{branch_ref}")
+                if current["object"]["sha"] != base_sha:
+                    raise PipelineConflict("The pipeline branch changed during submission")
             content = base64.b64encode(yaml_text.encode()).decode()
             self.request("PUT", f"/contents/{encoded_path}", {"message": f"Add pipeline {pipeline_id}", "content": content, "branch": branch})
+
+        diff = self.request("GET", f"/compare/{ref}...{branch_ref}").get("files")
+        if not isinstance(diff, list):
+            raise GitHubError("Unable to verify the pipeline branch")
+        if len(diff) != 1 or not isinstance(diff[0], dict) or diff[0].get("filename") != path or diff[0].get("status") != "added":
+            raise PipelineConflict("The pipeline branch contains unexpected changes")
 
         if pulls:
             pr = pulls[0]

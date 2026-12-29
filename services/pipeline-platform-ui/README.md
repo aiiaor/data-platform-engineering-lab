@@ -1,4 +1,4 @@
-# Flowwork UI
+# Soft serve UI
 
 A local React interface for browsing pipeline definitions and available resources, previewing configurations, and requesting pipeline creation through the platform API.
 

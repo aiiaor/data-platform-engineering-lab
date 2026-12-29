@@ -1,4 +1,4 @@
-name: Project CI
+name: Soft serve CI
 
 on:
   push:
@@ -9,6 +9,7 @@ permissions:
 
 jobs:
   unit-test:
+    name: Test example orders API
     runs-on: ubuntu-latest
 
     defaults:
@@ -22,13 +23,14 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9
 
-      - name: Install dependencies
+      - name: Sync Python dependencies
         run: uv sync --locked
 
-      - name: Run tests
+      - name: Run example API tests
         run: uv run --locked python -m pytest -v
   
   test-pipelines:
+    name: Test data pipelines
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -40,13 +42,14 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9
 
-      - name: Install dependencies
+      - name: Sync Python dependencies
         run: uv sync --locked
 
-      - name: Run pipeline tests
+      - name: Run data pipeline tests
         run: uv run --locked python -m pytest -v
 
   test-platform-api:
+    name: Test Soft serve API
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -58,13 +61,40 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9
 
-      - name: Install dependencies
+      - name: Sync Python dependencies
         run: uv sync --locked
 
-      - name: Run platform API tests
+      - name: Run Soft serve API tests
         run: uv run --locked python -m pytest -v
 
+  test-platform-ui:
+    name: Test and build Soft serve UI
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/pipeline-platform-ui
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: services/pipeline-platform-ui/package-lock.json
+
+      - name: Install UI dependencies
+        run: npm ci
+
+      - name: Run Soft serve UI tests
+        run: npm test
+
+      - name: Build Soft serve UI
+        run: npm run build
+
   build-and-push-image:
+    name: Publish example orders API image
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [unit-test, test-pipelines]
     runs-on: ubuntu-latest
@@ -83,13 +113,13 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Set up QEMU
+      - name: Set up multi-architecture emulation
         uses: docker/setup-qemu-action@v4
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
-      - name: Extract metadata for Docker
+      - name: Generate image tags and labels
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
@@ -97,7 +127,7 @@ jobs:
           tags: |
             type=sha,format=long
 
-      - name: Build and push Docker image
+      - name: Build and push example API image
         id: push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
