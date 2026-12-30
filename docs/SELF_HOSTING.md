@@ -4,11 +4,13 @@ This guide is for someone who creates an independent GitHub repository from this
 
 The steps below assume a **public GitHub repository** and a local kind cluster. Private repositories need separate git-sync credentials in the Airflow and platform API namespaces, and Argo CD also needs repository credentials if you use it. Those private-repository credentials and their renewal are not configured by the renderer.
 
+This guide documents the intended setup, but a complete fresh installation in a separate repository has not yet been verified end to end.
+
 ## 1. Create and configure your repository
 
 Create a new repository from the template or copy the code into a repository you own. Clone **your** repository, and work from its root. Commit and push your changes to the branch you want Airflow to follow before deploying; git-sync reads GitHub, not uncommitted local files.
 
-You need Python 3.12+, Git, Docker, kind, kubectl, Helm, Node.js/npm, uv, and OpenSSL. The instructions use a kind cluster named `dpe-lab`; adjust `--name` if yours differs. The Kubernetes resources in this guide use the lab namespaces `airflow-lab`, `data-platform`, `platform-api`, and `gitops-dev`.
+You need Python 3.12+ for the renderer and platform API, Git, Docker, kind, kubectl, Helm, Node.js/npm, uv, and OpenSSL. CI uses Node.js 24; the example orders API's Python project requires Python 3.15+, which uv can install when running its tests locally. The instructions use a kind cluster named `dpe-lab`; adjust `--name` if yours differs. The Kubernetes resources in this guide use the lab namespaces `airflow-lab`, `data-platform`, `platform-api`, and `gitops-dev`.
 
 Copy the example configuration:
 

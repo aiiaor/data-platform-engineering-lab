@@ -17,18 +17,18 @@ npm ci
 npm run dev
 ```
 
-Open the URL shown by Vite. The development server proxies `/api` requests to the forwarded API. To use another API address, set `VITE_API_PROXY_TARGET` when starting the dev server. The platform API must include `GET /api/v1/pipelines`; rebuild and redeploy it after adding that endpoint.
+Open the URL shown by Vite. The development server proxies `/api` requests to the forwarded API. To use another API address, set `VITE_API_PROXY_TARGET` when starting the dev server. Run a platform API image built from the matching code version, including the transformation activity and control endpoints.
 
 ## Available functionality
 
-- Browse pipeline definitions from the API's git-synced repository and view their details.
+- Browse Git-synced pipeline definitions and Airflow DAGs tagged `transformation` together on the Pipelines page. A DAG present in both catalogs appears once as a Soft serve pipeline. The overview count covers Git-synced definitions only.
 - Browse existing source and destination connections, transformation DAGs, and dbt models.
 - **Import from API:** configure the source, destination, column mappings, and optional transformation DAG. Preview the YAML before requesting a PR.
 - **Transform existing data:** select a PostgreSQL connection, output name and write mode, enter SQL or dbt expressions, and request a PR directly. Incremental upsert also requires unique-key columns. The output uses the `analytics` schema.
 - Pipeline creation requires the API's GitHub credentials and Airflow connection catalog. The transformation PR contains both the pipeline YAML and dbt model.
 - Manual scheduling is currently the only supported option.
 
-Run status and the most recent 20 runs come from Airflow. Use the pipeline controls to run or pause a pipeline, request that a run stop, or open a deletion PR. Controls are available without an unlock token. Pausing doesn't stop running tasks; a stop request marks the run failed and may not stop external jobs or a separately triggered DAG. Deletion opens a PR for the pipeline YAML and, for a generated transformation, its dbt model. It does not delete data or stop runs. See the platform API README for Secret setup and permissions. The UI does not show example data when a service is unavailable. A pipeline appears in the catalog after its configuration is merged and git-sync has updated.
+Run status and the most recent 20 runs for a Soft serve pipeline come from Airflow. Use its controls to run or pause it, request that a run stop, or open a deletion PR. Airflow-only transformation DAGs have Run and Pause controls in the list; use Airflow to inspect their run history or stop a run, and manage their configuration there. Controls are available without an unlock token. Pausing doesn't stop running tasks; a stop request marks the run failed and may not stop external jobs or a separately triggered DAG. Deletion opens a PR for the pipeline YAML and, for a generated transformation, its dbt model. It does not delete data or stop runs. See the platform API README for Secret setup and permissions. The UI reports catalog errors when a service is unavailable. A new Soft serve pipeline appears after its configuration is merged and git-sync has updated.
 
 ```bash
 npm test

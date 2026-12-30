@@ -15,7 +15,7 @@ kubectl exec -n airflow-lab airflow-worker-0 -c worker -- \
   --select restaurant_totals
 ```
 
-The writable `/tmp` paths keep dbt artifacts out of the git-synced checkout. Running the model requires the PostgreSQL connection, `raw_orders` table, and password to be configured first.
+The writable `/tmp` paths keep dbt artifacts out of the git-synced checkout. Running the model requires the PostgreSQL connection, `raw_orders` table, and password to be configured first. The checked-in profile uses a Kubernetes Service hostname: a dbt command run on your laptop needs a local profile and a way to reach PostgreSQL, such as a port-forward. The [self-hosting guide](../../../docs/SELF_HOSTING.md) describes the lab setup.
 
 ## Models created by Soft serve
 

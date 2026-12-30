@@ -68,6 +68,8 @@ Airflow's catalog covers connections stored in its metadata database. Connection
 
 `GET /api/v1/pipelines` returns validated pipeline definitions from the git-synced `data-pipelines/dags/config/pipelines` directory. It returns 503 if the directory cannot be read or contains invalid definitions, rather than an incomplete list. For local development, set `PIPELINE_CONFIG_DIR` to that directory's absolute path. `GET /api/v1/pipelines/{pipeline_id}/activity` reads the paused state and up to 20 recent runs from Airflow; the API's Airflow account needs DAG and DAG run read permissions. Both endpoints are read-only.
 
+The UI combines this catalog with `GET /api/v1/transformations`. A transformation DAG with the same ID as a YAML-managed pipeline is shown once as a managed pipeline. DAGs defined directly in Airflow can appear without a corresponding YAML definition.
+
 ## Pipeline controls
 
 The run, pause, stop and deletion-request endpoints are available without an unlock token. This API has no user authentication or authorization; keep the UI and API accessible only to trusted lab users and add an identity-aware access system before exposing them more broadly.
@@ -78,6 +80,10 @@ The run, pause, stop and deletion-request endpoints are available without an unl
 - `POST /api/v1/pipelines/{pipeline_id}/deletion-requests` opens or reuses a GitHub PR removing the matching YAML; for a generated transformation it also removes the associated dbt model. The pipeline is not removed until review, merge and git-sync. This does not stop active runs or delete data. The configured GitHub token needs contents and pull request write access.
 
 Airflow's configured service account needs permission to trigger DAG runs, change paused state and modify runs.
+
+For an Airflow transformation DAG, the list uses `GET /api/v1/transformations/{dag_id}/activity`, `POST /api/v1/transformations/{dag_id}/runs`, and `PATCH /api/v1/transformations/{dag_id}/pause`. Each request checks that the DAG is present in the transformation catalog; an unlisted ID returns 404, and an unavailable catalog returns 503. These routes support list status, run, and pause; they do not provide stop, edit, or delete operations for Airflow-only DAGs.
+
+For a YAML-managed pipeline, a stop request for a run that Airflow cannot find returns 404. A request for a run that has already finished returns 409; other Airflow communication errors return 503 because the result may be unknown.
 
 ## Transformation pipelines
 

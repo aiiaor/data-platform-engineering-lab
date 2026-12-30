@@ -10,7 +10,7 @@ A small FastAPI service used as the source for the example ingestion pipeline. I
 | `GET /pipeline` | Example static pipeline status |
 | `GET /metrics` | Prometheus metrics for this process |
 
-From this directory:
+From this directory, with `uv` installed (the project requires Python 3.15 or newer; uv can install a compatible Python version):
 
 ```bash
 uv sync --locked

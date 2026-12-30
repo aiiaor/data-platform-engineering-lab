@@ -62,6 +62,12 @@ Choose **Transform existing data** in the creation form, select an Airflow Postg
 
 The output schema is `analytics`. The supported modes are table rebuild, view, incremental append, and incremental upsert; upsert requires one or more unique-key columns. Users can write dbt expressions in the query. Incremental queries must select the rows to process, and dbt does not automatically enforce uniqueness of the key. SQL is not executed during submission. The PostgreSQL account must be able to read input relations and create or modify the output. See the [platform API README](services/pipeline-platform-api/README.md#transformation-pipelines) for the API contract and runtime behavior.
 
+## Browse and operate pipelines
+
+The **Pipelines** page combines Soft serve's Git-synced YAML definitions with Airflow DAGs tagged `transformation`. A DAG present in both catalogs appears once as a Soft serve pipeline. Airflow-only DAGs are labeled separately: they can be run or paused from the list, but their configuration and run history must be managed in Airflow. The overview count covers YAML-managed pipelines only.
+
+For a Soft serve pipeline, open its details to see up to 20 recent Airflow runs, run or pause it, request a stop for a queued or running execution, edit its permitted fields, or request deletion through a PR. Edits and deletions take effect after review, merge, and Git-sync. Airflow-only DAGs do not have Soft serve edit, delete, or stop controls.
+
 ## Repository layout
 
 ```text
@@ -128,7 +134,7 @@ Open the URL printed by Vite. The local API can serve the pipeline catalog and Y
 
 ## Self-host your own copy
 
-To create an independent repository and configure it for your own GitHub App and local kind cluster, follow the [self-hosting setup guide](docs/SELF_HOSTING.md). Copy `soft-serve.example.toml` to `soft-serve.toml`, set your repository and branch, and run `python3 scripts/render_lab_config.py` before deploying. The renderer writes ignored manifests under `generated/`; it never defaults to the author's repository.
+To create an independent repository and configure it for your own GitHub App and local kind cluster, follow the [self-hosting setup guide](docs/SELF_HOSTING.md). Copy `soft-serve.example.toml` to `soft-serve.toml`, set your repository and branch, and run `python3 scripts/render_lab_config.py` before deploying. The renderer writes ignored manifests under `generated/`; it never defaults to the author's repository. The complete fresh-install path has not yet been verified end to end in a separate repository.
 
 ## Kubernetes lab
 
@@ -176,5 +182,5 @@ GitHub Actions runs the Python suites and the UI test/build job. A separate manu
 - Ingestion supports HTTP API sources and PostgreSQL destinations; transformation pipelines run dbt against an Airflow PostgreSQL connection. JSON extraction supports the root array or one top-level key; the current scheduler accepts manual-only (`schedule: null`) pipelines.
 - The connection catalog lists supported connections visible through the Airflow metadata API. It does not discover every secrets backend connection or verify connection health.
 - Run, pause, stop, and delete controls are implemented for the lab. Pause does not stop active runs. Stop marks a run failed and requests task termination; external jobs, a separately triggered DAG, and completed writes may continue. Delete opens a PR and does not delete data or automatically stop runs.
-- Controls use a shared token and the API's Airflow account, not per-user authorization. Pipeline creation, editing, and read endpoints do not require that token. Keep the lab in a trusted environment; authentication, authorization, audit logging, and secure deployment need further work before wider use.
+- Controls use the API's Airflow account without per-user authentication or authorization. Keep the lab in a trusted environment; authentication, authorization, audit logging, and secure deployment need further work before wider use.
 - The UI is served by Vite in local development. Cluster provisioning, monitoring installation, GitHub App token renewal, and a deployed frontend are not fully automated in this repository.
