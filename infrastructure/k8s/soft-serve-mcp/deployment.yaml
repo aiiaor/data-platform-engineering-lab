@@ -1,0 +1,50 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: soft-serve-mcp
+  namespace: platform-api
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: soft-serve-mcp
+  template:
+    metadata:
+      labels:
+        app: soft-serve-mcp
+    spec:
+      containers:
+        - name: soft-serve-mcp
+          image: soft-serve-mcp:lab2
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: SOFT_SERVE_API_URL
+              value: http://pipeline-platform-api-service.platform-api.svc.cluster.local:8000
+            - name: CONTROL_PLANE_TUNNEL_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: soft-serve-mcp-settings
+                  key: tunnel-id
+            - name: CONTROL_PLANE_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: soft-serve-mcp-runtime
+                  key: api-key
+            - name: HEALTH_LISTEN_ADDR
+              value: 0.0.0.0:8080
+          ports:
+            - name: health
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: health
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            initialDelaySeconds: 10
+            periodSeconds: 20

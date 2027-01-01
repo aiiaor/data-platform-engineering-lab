@@ -11,6 +11,7 @@ The project brings together infrastructure, orchestration, data transformation, 
 - **Data movement and transformation:** an example API provides orders, an Airflow pipeline writes them to PostgreSQL, and an optional separate DAG runs a dbt model.
 - **Platform operations:** Docker, Kubernetes, Helm, Terraform, Argo CD, and GitHub Actions are used across the lab.
 - **Observability:** an Airflow StatsD ServiceMonitor is provided for a Prometheus Operator installation; Grafana can visualize collected metrics.
+- **Read-only MCP access:** an MCP server lets a connected AI client list YAML-managed pipelines through the platform API.
 
 ## Architecture
 
@@ -75,6 +76,7 @@ services/
   pipeline-status-api/       Example FastAPI data source and Prometheus metrics
   pipeline-platform-api/     Configuration validation, catalog, PRs and controls
   pipeline-platform-ui/      React interface
+  soft-serve-mcp/            Read-only MCP tool and tunnel client image
 data-pipelines/
   dags/                      DAG factory, connectors and pipeline YAML
   dbt/order_analytics/       dbt project and restaurant totals model
@@ -152,6 +154,8 @@ Secrets are created separately from Git:
 | `github-platform-api-credentials` | `platform-api` | GitHub App installation token for PRs |
 
 Pipeline controls are available without an unlock token. The API has no user authentication or authorization, so keep this lab accessible only to trusted users. The Airflow account needs permissions appropriate for the requested API operations. GitHub App installation tokens expire; this lab does not automatically renew them. Never commit tokens, private keys, or real credentials. Full configuration and endpoint details are in the [platform API README](services/pipeline-platform-api/README.md).
+
+The optional [MCP service](services/soft-serve-mcp/README.md) provides the read-only `list_pipelines` tool through an OpenAI Secure MCP Tunnel. It uses its own runtime key stored in a Kubernetes Secret. Its tunnel configuration is separate from the self-hosting renderer.
 
 The optional Argo CD Application manages the **example API's Helm chart**. The CI workflow builds and pushes that API image to the repository owner's GHCR namespace on a push to the default branch after its API and pipeline tests pass. Publishing an image does not by itself update the Helm image tag; a manifest change is still needed for Argo CD to deploy a new tag.
 
